@@ -1577,12 +1577,10 @@ int AdditionalPieceEvaluation(int pieceSquareIndex, int pieceIndex, int bucket, 
     return eval * (200 - movesWithoutCaptureOrPawnMove) / 200;
 }
 
-bool IsBishopPawnDraw(const chess::Board &board, chess::Color winningSide)
+bool IsBishopPawnDraw(const chess::Board &board, chess::Color winningSide, const u64 winningSidePawns)
 {
-    const auto pawns = GetPieceSwappingEndianness(board, chess::PieceType::PAWN, winningSide);
-
-    const bool hasAFilePawn = (pawns & AFile) != 0;
-    const bool hasHFilePawn = (pawns & HFile) != 0;
+    const bool hasAFilePawn = (winningSidePawns & AFile) != 0;
+    const bool hasHFilePawn = (winningSidePawns & HFile) != 0;
 
     if (hasAFilePawn && hasHFilePawn)
     {
@@ -1883,12 +1881,21 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     const int totalPawnsCount = board.pieces(chess::PieceType::PAWN, chess::Color::WHITE).count() +
                                 board.pieces(chess::PieceType::PAWN, chess::Color::BLACK).count();
 
-    // Endgame scaling with pawn count
-    const tune_t pawnCountScale = (80 + (totalPawnsCount * 7)) / 128.0;
-
     const auto middleGameScore = UnpackMG(packedScore);
-    const auto endGameScore = (int)(UnpackEG(packedScore) * pawnCountScale);
-    
+    const int unscaledEndGameScore = UnpackEG(packedScore);
+
+    const bool isWhiteWinning = unscaledEndGameScore > 0 ||
+                                (unscaledEndGameScore >= 0 && board.sideToMove() == chess::Color::WHITE);
+
+    const auto winningSide = isWhiteWinning ? chess::Color::WHITE : chess::Color::BLACK;
+    const auto winningSideOffset = PieceOffset(isWhiteWinning);
+    const auto winningSidePawns = GetPieceSwappingEndianness(board, chess::PieceType::PAWN, winningSide);
+
+    // Endgame scaling with winning side pawn count, only applied to the endgame component. Idea from Sirius
+    const tune_t pawnCountScale = (80 + (chess::builtin::popcount(winningSidePawns) * 7)) / 128.0;
+
+    const auto endGameScore = (int)(unscaledEndGameScore * pawnCountScale);
+
     int eval = ((middleGameScore * gamePhase) + (endGameScore * endGamePhase)) / maxPhase;
 
 
@@ -1926,8 +1933,6 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
             }
             case 3:
             {
-                const auto winningSideOffset = PieceOffset(eval >= 0);
-
                 if (pieceCount[1 + winningSideOffset] == 2) // NN vs N, NN vs B
                 {
                     return EvalResult{
@@ -1965,14 +1970,12 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
         }
         else
         {
-            const auto winningSide = eval >= 0 ? chess::Color::WHITE : chess::Color::BLACK;
-
             if (gamePhase == 1)
             {
                 if (GetPieceSwappingEndianness(board, chess::PieceType::BISHOP, winningSide) != 0 &&
-                    (GetPieceSwappingEndianness(board, chess::PieceType::PAWN, winningSide) & NotAorH) == 0)
+                    (winningSidePawns & NotAorH) == 0)
                 {
-                    if (IsBishopPawnDraw(board, winningSide))
+                    if (IsBishopPawnDraw(board, winningSide, winningSidePawns))
                     {
                         return EvalResult{
                             std::move(coefficients),
