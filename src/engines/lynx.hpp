@@ -1584,7 +1584,7 @@ bool IsBishopPawnDraw(const chess::Board &board, chess::Color winningSide)
     const bool hasAFilePawn = (pawns & AFile) != 0;
     const bool hasHFilePawn = (pawns & HFile) != 0;
 
-    if (hasAFilePawn && hasHFilePawn)
+    if (hasAFilePawn == hasHFilePawn)
     {
         return false;
     }
@@ -1605,7 +1605,7 @@ bool IsBishopPawnDraw(const chess::Board &board, chess::Color winningSide)
     const auto defendingKing = chess::builtin::lsb(GetPieceSwappingEndianness(board, chess::PieceType::KING, ~winningSide)).index();
 
     // Not in the corner or adjacent squares
-    if (ChebyshevDistance(promotionCornerSquare, defendingKing) >= 1)
+    if (ChebyshevDistance(promotionCornerSquare, defendingKing) > 1)
     {
         return false;
     }
