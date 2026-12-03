@@ -869,7 +869,7 @@ int PawnAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket
     return packedBonus;
 }
 
-int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, std::array<int, 2> &totalKingRingAttacks)
+int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket, const u64 opponentPawnAttacks, int sameSideKingSquare, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, std::array<int, 2> &totalKingRingAttacks)
 {
     const auto occupancy = __builtin_bswap64(board.occ().getBits());
     const auto attacks = chess::attacks::rook(static_cast<chess::Square>(squareIndex), occupancy).getBits();
@@ -892,26 +892,28 @@ int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket
     // Open file
     if (((GetPieceSwappingEndianness(board, chess::PieceType::PAWN, chess::Color::WHITE) | GetPieceSwappingEndianness(board, chess::PieceType::PAWN, chess::Color::BLACK)) & FileMasks[squareIndex]) == 0)
     {
-        const auto file = File[squareIndex];
+        const auto file = File[squareIndex] ^ PSQTMirrorMask(sameSideKingSquare);
+        const auto enemyFile = File[squareIndex] ^ PSQTMirrorMask(oppositeSideKingSquare);
 
         packedBonus += OpenFileRookBonus.packed(bucket, file);
         IncrementCoefficients(coefficients, OpenFileRookBonus.index(bucket, file), color);
 
-        packedBonus += OpenFileRookEnemyBonus.packed(oppositeSideBucket, file);
-        IncrementCoefficients(coefficients, OpenFileRookEnemyBonus.index(oppositeSideBucket, file), color);
+        packedBonus += OpenFileRookEnemyBonus.packed(oppositeSideBucket, enemyFile);
+        IncrementCoefficients(coefficients, OpenFileRookEnemyBonus.index(oppositeSideBucket, enemyFile), color);
     }
     else
     {
         // Semi-open file
         if ((GetPieceSwappingEndianness(board, chess::PieceType::PAWN, color) & FileMasks[squareIndex]) == 0)
         {
-            const auto file = File[squareIndex];
+            const auto file = File[squareIndex] ^ PSQTMirrorMask(sameSideKingSquare);
+            const auto enemyFile = File[squareIndex] ^ PSQTMirrorMask(oppositeSideKingSquare);
 
             packedBonus += SemiOpenFileRookBonus.packed(bucket, file);
             IncrementCoefficients(coefficients, SemiOpenFileRookBonus.index(bucket, file), color);
 
-            packedBonus += SemiOpenFileRookEnemyBonus.packed(oppositeSideBucket, file);
-            IncrementCoefficients(coefficients, SemiOpenFileRookEnemyBonus.index(oppositeSideBucket, file), color);
+            packedBonus += SemiOpenFileRookEnemyBonus.packed(oppositeSideBucket, enemyFile);
+            IncrementCoefficients(coefficients, SemiOpenFileRookEnemyBonus.index(oppositeSideBucket, enemyFile), color);
         }
     }
 
@@ -1123,7 +1125,7 @@ int KingAdditionalEvaluation(int squareIndex, int bucket, const u64 opponentPawn
         // King on open file
         if (((GetPieceSwappingEndianness(board, chess::PieceType::PAWN, chess::Color::WHITE) | GetPieceSwappingEndianness(board, chess::PieceType::PAWN, chess::Color::BLACK)) & FileMasks[squareIndex]) == 0) // isOpenFile
         {
-            const auto file = File[squareIndex];
+            const auto file = File[squareIndex] ^ PSQTMirrorMask(squareIndex);
 
             packedBonus += OpenFileKingPenalty.packed(bucket, file);
             IncrementCoefficients(coefficients, OpenFileKingPenalty.index(bucket, file), kingSide);
@@ -1131,7 +1133,7 @@ int KingAdditionalEvaluation(int squareIndex, int bucket, const u64 opponentPawn
         // King on semi-open file
         else if ((GetPieceSwappingEndianness(board, chess::PieceType::PAWN, kingSide) & FileMasks[squareIndex]) == 0) // isSemiOpenFile
         {
-            const auto file = File[squareIndex];
+            const auto file = File[squareIndex] ^ PSQTMirrorMask(squareIndex);
 
             packedBonus += SemiOpenFileKingPenalty.packed(bucket, file);
             IncrementCoefficients(coefficients, SemiOpenFileKingPenalty.index(bucket, file), kingSide);
@@ -1550,7 +1552,7 @@ int AdditionalPieceEvaluation(int pieceSquareIndex, int pieceIndex, int bucket, 
 
     case 3:
     case 9:
-        return RookAdditionalEvaluation(pieceSquareIndex, bucket, oppositeSideBucket, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, totalKingRingAttacks);
+        return RookAdditionalEvaluation(pieceSquareIndex, bucket, oppositeSideBucket, opponentPawnAttacks, sameSideKingSquare, oppositeSideKingSquare, board, color, coefficients, totalKingRingAttacks);
 
     case 2:
     case 8:
@@ -1635,6 +1637,12 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     const auto whiteBucket = PSQTBucketLayout[whiteKing];
     const auto blackBucket = PSQTBucketLayout[blackKing ^ 56];
 
+    // Horizontal mirroring: each king has its own perspective.
+    // Whatever is indexed by a king's bucket (the friend tables of its own pieces, the enemy tables of the opposite ones)
+    // gets its squares mirrored when that king is on files a-d
+    const auto whiteMirror = PSQTMirrorMask(whiteKing);
+    const auto blackMirror = PSQTMirrorMask(blackKing);
+
     const auto attacks = CalculateAttacks(board);
     const auto attacksBySide = CalculateSideAttacks(attacks);
 
@@ -1657,8 +1665,8 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
             const auto pieceSquareIndex = chess::builtin::lsb(bitboard).index();
             ResetLS1B(bitboard);
 
-            packedScore += PackedPositionalTables(0, whiteBucket, pieceIndex, pieceSquareIndex) + PackedPieceValue(0, whiteBucket, pieceIndex) +
-                           PackedPositionalTables(1, blackBucket, pieceIndex, pieceSquareIndex) + PackedPieceValue(1, blackBucket, pieceIndex);
+            packedScore += PackedPositionalTables(0, whiteBucket, pieceIndex, pieceSquareIndex ^ whiteMirror) + PackedPieceValue(0, whiteBucket, pieceIndex) +
+                           PackedPositionalTables(1, blackBucket, pieceIndex, pieceSquareIndex ^ blackMirror) + PackedPieceValue(1, blackBucket, pieceIndex);
             gamePhase += phaseValues[pieceIndex];
 
             ++pieceCount[pieceIndex];
@@ -1668,23 +1676,23 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
             if (pieceIndex == 0)
             {
                 IncrementCoefficients(coefficients,
-                                      (48 * whiteBucket) + pieceSquareIndex - 8,
+                                      (48 * whiteBucket) + (pieceSquareIndex ^ whiteMirror) - 8,
                                       chess::Color::WHITE);
 
                 IncrementCoefficients(coefficients,
-                                      enemyKingBaseIndex + (48 * blackBucket) + pieceSquareIndex - 8,
+                                      enemyKingBaseIndex + (48 * blackBucket) + (pieceSquareIndex ^ blackMirror) - 8,
                                       chess::Color::WHITE);
             }
             else
             {
                 IncrementCoefficients(
                     coefficients,
-                    (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (pieceIndex - 1)) + (64 * whiteBucket) + pieceSquareIndex,
+                    (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (pieceIndex - 1)) + (64 * whiteBucket) + (pieceSquareIndex ^ whiteMirror),
                     chess::Color::WHITE);
 
                 IncrementCoefficients(
                     coefficients,
-                    enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (pieceIndex - 1)) + (64 * blackBucket) + pieceSquareIndex,
+                    enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (pieceIndex - 1)) + (64 * blackBucket) + (pieceSquareIndex ^ blackMirror),
                     chess::Color::WHITE);
             }
         }
@@ -1708,8 +1716,8 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
             const auto pieceSquareIndex = chess::builtin::lsb(bitboard).index();
             ResetLS1B(bitboard);
 
-            packedScore += PackedPositionalTables(0, blackBucket, pieceIndex, pieceSquareIndex) - PackedPieceValue(0, blackBucket, tunerPieceIndex) +
-                           PackedPositionalTables(1, whiteBucket, pieceIndex, pieceSquareIndex) - PackedPieceValue(1, whiteBucket, tunerPieceIndex);
+            packedScore += PackedPositionalTables(0, blackBucket, pieceIndex, pieceSquareIndex ^ blackMirror) - PackedPieceValue(0, blackBucket, tunerPieceIndex) +
+                           PackedPositionalTables(1, whiteBucket, pieceIndex, pieceSquareIndex ^ whiteMirror) - PackedPieceValue(1, whiteBucket, tunerPieceIndex);
             gamePhase += phaseValues[tunerPieceIndex];
 
             ++pieceCount[pieceIndex];
@@ -1719,54 +1727,54 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
             if (pieceIndex == 6)
             {
                 IncrementCoefficients(coefficients,
-                                      (48 * blackBucket) + (pieceSquareIndex ^ 56) - 8,
+                                      (48 * blackBucket) + (pieceSquareIndex ^ 56 ^ blackMirror) - 8,
                                       chess::Color::BLACK);
 
                 IncrementCoefficients(coefficients,
-                                      enemyKingBaseIndex + (48 * whiteBucket) + (pieceSquareIndex ^ 56) - 8,
+                                      enemyKingBaseIndex + (48 * whiteBucket) + (pieceSquareIndex ^ 56 ^ whiteMirror) - 8,
                                       chess::Color::BLACK);
             }
             else
             {
                 IncrementCoefficients(
                     coefficients,
-                    (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (tunerPieceIndex - 1)) + (64 * blackBucket) + (pieceSquareIndex ^ 56),
+                    (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (tunerPieceIndex - 1)) + (64 * blackBucket) + (pieceSquareIndex ^ 56 ^ blackMirror),
                     chess::Color::BLACK);
 
                 IncrementCoefficients(
                     coefficients,
-                    enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (tunerPieceIndex - 1)) + (64 * whiteBucket) + (pieceSquareIndex ^ 56),
+                    enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * (tunerPieceIndex - 1)) + (64 * whiteBucket) + (pieceSquareIndex ^ 56 ^ whiteMirror),
                     chess::Color::BLACK);
             }
         }
     }
 
     // Kings
-    packedScore += PackedPositionalTables(0, whiteBucket, 5, whiteKing) +
-                   PackedPositionalTables(0, blackBucket, 11, blackKing) +
-                   PackedPositionalTables(1, blackBucket, 5, whiteKing) +
-                   PackedPositionalTables(1, whiteBucket, 11, blackKing) +
+    packedScore += PackedPositionalTables(0, whiteBucket, 5, whiteKing ^ whiteMirror) +
+                   PackedPositionalTables(0, blackBucket, 11, blackKing ^ blackMirror) +
+                   PackedPositionalTables(1, blackBucket, 5, whiteKing ^ blackMirror) +
+                   PackedPositionalTables(1, whiteBucket, 11, blackKing ^ whiteMirror) +
                    KingAdditionalEvaluation(whiteKing, whiteBucket, blackPawnAttacks, chess::Color::WHITE, board, pieceCount, coefficients) -
                    KingAdditionalEvaluation(blackKing, blackBucket, whitePawnAttacks, chess::Color::BLACK, board, pieceCount, coefficients);
 
     IncrementCoefficients(
         coefficients,
-        (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * whiteBucket) + whiteKing,
+        (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * whiteBucket) + (whiteKing ^ whiteMirror),
         chess::Color::WHITE);
 
     IncrementCoefficients(
         coefficients,
-        (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * blackBucket) + (blackKing ^ 56),
+        (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * blackBucket) + (blackKing ^ 56 ^ blackMirror),
         chess::Color::BLACK);
 
     IncrementCoefficients(
         coefficients,
-        enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * blackBucket) + whiteKing,
+        enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * blackBucket) + (whiteKing ^ blackMirror),
         chess::Color::WHITE);
 
     IncrementCoefficients(
         coefficients,
-        enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * whiteBucket) + (blackKing ^ 56),
+        enemyKingBaseIndex + (48 * PSQTBucketCount) + (64 * PSQTBucketCount * 4) + (64 * whiteBucket) + (blackKing ^ 56 ^ whiteMirror),
         chess::Color::BLACK);
 
     // King mobility
