@@ -268,6 +268,10 @@ constexpr u64 NotAorH = 0x7e7e7e7e7e7e00;
 
 constexpr u64 LongDiagonals = 0x8142241818244281;
 
+constexpr u64 WhiteOutpostRanks = 0xffffff0000;
+
+constexpr u64 BlackOutpostRanks = 0xffffff000000;
+
 constexpr int PositiveCheckmateDetectionLimit = 27000;
 
 constexpr int NegativeCheckmateDetectionLimit = -27000;
@@ -406,6 +410,24 @@ constexpr static std::array<u64, 64> KingRing =
     return side == chess::Color::WHITE
         ? ShiftUpRightAndLeft(board) 
         : ShiftDownRightAndLeft(board);
+}
+
+/// Sets all the squares above the ones in board, which are also included
+[[nodiscard]] static u64 FillUp(u64 board)
+{
+    board |= board >> 8;
+    board |= board >> 16;
+
+    return board | (board >> 32);
+}
+
+/// Sets all the squares below the ones in board, which are also included
+[[nodiscard]] static u64 FillDown(u64 board)
+{
+    board |= board << 8;
+    board |= board << 16;
+
+    return board | (board << 32);
 }
 
 [[nodiscard]] static u64 ChebyshevDistance(const int square1, const int square2)

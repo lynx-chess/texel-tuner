@@ -34,6 +34,8 @@ const static size_t numParameters = psqtIndexCount +
                                     PieceAttackedByPawnPenalty.size +
                                     PawnKingRingAttacksBonus.size +   // 3
                                     KnightKingRingAttacksBonus.size + // 3
+                                    KnightOutpostBonus.size +
+                                    KnightReachableOutpostBonus.size +
                                     BishopKingRingAttacksBonus.size + // 3
                                     RookKingRingAttacksBonus.size +   // 5
                                     QueenKingRingAttacksBonus.size +  // 6
@@ -44,7 +46,7 @@ const static size_t numParameters = psqtIndexCount +
                                     TotalKingRingAttacksBonus.tunableSize + // 5, removing king
                                     PieceProtectedByPawnBonus.tunableSize + // 5, removing king
                                     IsolatedPawnPenalty.tunableSize +       // 8, files
-                                    DoubledPawnPenalty.tunableSize +       // 8, files
+                                    DoubledPawnPenalty.tunableSize +        // 8, files
                                     PawnPhalanxBonus.tunableSize +          // 6
                                     ConnectedRooksBonus.tunableSize +
                                     PawnIslandsBonus.tunableSize +
@@ -88,7 +90,6 @@ class Lynx
 {
 
 public:
-
     constexpr static tune_t preferred_k = 0;
     constexpr static int32_t max_epoch = 5001;
     constexpr static bool retune_from_zero = true;
@@ -147,8 +148,8 @@ public:
 
         for (int friendEnemy = 0; friendEnemy < 2; ++friendEnemy)
         {
-            add_piece_values(friendEnemy, 0, 8, 56, true);  // Pawns
-            for (int piece = 1; piece < 5; ++piece)         // N, B, R, Q
+            add_piece_values(friendEnemy, 0, 8, 56, true); // Pawns
+            for (int piece = 1; piece < 5; ++piece)        // N, B, R, Q
             {
                 add_piece_values(friendEnemy, piece, 0, 64, true);
             }
@@ -167,6 +168,8 @@ public:
         PieceAttackedByPawnPenalty.add(result);
         PawnKingRingAttacksBonus.add(result);
         KnightKingRingAttacksBonus.add(result);
+        KnightOutpostBonus.add(result);
+        KnightReachableOutpostBonus.add(result);
         BishopKingRingAttacksBonus.add(result);
         RookKingRingAttacksBonus.add(result);
         QueenKingRingAttacksBonus.add(result);
@@ -379,6 +382,12 @@ public:
         name = NAME(KnightKingRingAttacksBonus);
         KnightKingRingAttacksBonus.to_csharp(parameters, ss, name);
 
+        name = NAME(KnightOutpostBonus);
+        KnightOutpostBonus.to_csharp(parameters, ss, name);
+
+        name = NAME(KnightReachableOutpostBonus);
+        KnightReachableOutpostBonus.to_csharp(parameters, ss, name);
+
         name = NAME(BishopKingRingAttacksBonus);
         BishopKingRingAttacksBonus.to_csharp(parameters, ss, name);
 
@@ -569,6 +578,12 @@ public:
 
         name = NAME(KnightKingRingAttacksBonus);
         KnightKingRingAttacksBonus.to_cpp(parameters, ss, name);
+
+        name = NAME(KnightOutpostBonus);
+        KnightOutpostBonus.to_cpp(parameters, ss, name);
+
+        name = NAME(KnightReachableOutpostBonus);
+        KnightReachableOutpostBonus.to_cpp(parameters, ss, name);
 
         name = NAME(BishopKingRingAttacksBonus);
         BishopKingRingAttacksBonus.to_cpp(parameters, ss, name);
@@ -949,6 +964,33 @@ int KnightAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, i
     IncrementCoefficients(coefficients, KnightKingRingAttacksBonus.index, color, kingRingAttacksCount);
 
     totalKingRingAttacks[static_cast<int>(color)] += kingRingAttacksCount;
+
+    // Outposts: central ranks squares, protected by our pawns and that can't ever be attacked by enemy pawns
+    const auto isWhite = color == chess::Color::WHITE;
+
+    const auto outpostRanks =
+        isWhite
+            ? WhiteOutpostRanks
+            : BlackOutpostRanks;
+
+    const auto currentAndPotentialEnemyPawnAttacks =
+        isWhite
+            ? FillDown(opponentPawnAttacks)
+            : FillUp(opponentPawnAttacks);
+
+    const auto outposts = outpostRanks & PawnAttacks(sameSidePawns, color) & ~currentAndPotentialEnemyPawnAttacks;
+    const auto sameSidePieces = __builtin_bswap64(board.us(color).getBits());
+
+    if (GetBit(outposts, squareIndex))
+    {
+        packedBonus += KnightOutpostBonus.packed;
+        IncrementCoefficients(coefficients, KnightOutpostBonus.index, color);
+    }
+    else if ((attacks & outposts & ~sameSidePieces) != 0)
+    {
+        packedBonus += KnightReachableOutpostBonus.packed;
+        IncrementCoefficients(coefficients, KnightReachableOutpostBonus.index, color);
+    }
 
     return packedBonus;
 }
@@ -1462,7 +1504,7 @@ int Threats(const chess::Board &board, const chess::Color &color, coefficients_t
     const auto nonPawnEnemies = __builtin_bswap64(board.them(color).getBits()) & ~theirPawns;
 
     const auto safeSquares = ~attacksBySide[static_cast<int>(~color)] |
-                      (~attacks[static_cast<int>(chess::PieceType::PAWN) + oppositeSideoffset] & attacksBySide[static_cast<int>(color)]);
+                             (~attacks[static_cast<int>(chess::PieceType::PAWN) + oppositeSideoffset] & attacksBySide[static_cast<int>(color)]);
 
     auto pushes = ~__builtin_bswap64(board.occ().getBits()) & PawnPush(ourPawns, color);
 
