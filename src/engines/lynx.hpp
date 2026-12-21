@@ -39,6 +39,7 @@ const static size_t numParameters = psqtIndexCount +
                                     BishopKingRingAttacksBonus.size + // 3
                                     RookKingRingAttacksBonus.size +   // 5
                                     QueenKingRingAttacksBonus.size +  // 6
+                                    QueenDiscoveredAttackPenalty.size +
                                     PawnPushThreatBonus.size +        // 6
 
                                     // Arrays
@@ -173,6 +174,7 @@ public:
         BishopKingRingAttacksBonus.add(result);
         RookKingRingAttacksBonus.add(result);
         QueenKingRingAttacksBonus.add(result);
+        QueenDiscoveredAttackPenalty.add(result);
         PawnPushThreatBonus.add(result);
 
         // Arrays
@@ -397,6 +399,9 @@ public:
         name = NAME(QueenKingRingAttacksBonus);
         QueenKingRingAttacksBonus.to_csharp(parameters, ss, name);
 
+        name = NAME(QueenDiscoveredAttackPenalty);
+        QueenDiscoveredAttackPenalty.to_csharp(parameters, ss, name);
+
         name = NAME(PawnPushThreatBonus);
         PawnPushThreatBonus.to_csharp(parameters, ss, name);
 
@@ -593,6 +598,9 @@ public:
 
         name = NAME(QueenKingRingAttacksBonus);
         QueenKingRingAttacksBonus.to_cpp(parameters, ss, name);
+
+        name = NAME(QueenDiscoveredAttackPenalty);
+        QueenDiscoveredAttackPenalty.to_cpp(parameters, ss, name);
 
         name = NAME(PawnPushThreatBonus);
         PawnPushThreatBonus.to_cpp(parameters, ss, name);
@@ -1141,6 +1149,19 @@ int QueenAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, in
     IncrementCoefficients(coefficients, QueenKingRingAttacksBonus.index, color, kingRingAttacksCount);
 
     totalKingRingAttacks[static_cast<int>(color)] += kingRingAttacksCount;
+
+    // Exposed to discovered attack
+    const auto occupancyWithoutBlockers = occupancy & ~attacks;
+
+    const auto xRayAttackers =
+        (chess::attacks::bishop(static_cast<chess::Square>(squareIndex), occupancyWithoutBlockers).getBits() & GetPieceSwappingEndianness(board, chess::PieceType::BISHOP, ~color)) |
+        (chess::attacks::rook(static_cast<chess::Square>(squareIndex), occupancyWithoutBlockers).getBits() & GetPieceSwappingEndianness(board, chess::PieceType::ROOK, ~color));
+
+    if ((xRayAttackers & ~attacks) != 0)
+    {
+        packedBonus += QueenDiscoveredAttackPenalty.packed;
+        IncrementCoefficients(coefficients, QueenDiscoveredAttackPenalty.index, color);
+    }
 
     return packedBonus;
 }
