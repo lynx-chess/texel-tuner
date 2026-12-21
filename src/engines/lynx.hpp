@@ -61,6 +61,7 @@ const static size_t numParameters = psqtIndexCount +
                                     KnightMobilityBonus.tunableSize +                   // 9
                                     BishopMobilityBonus.tunableSize +                   // 14, removing end
                                     RookMobilityBonus.tunableSize +                     // 15
+                                    RookXRayMobilityBonus.size +
                                     QueenMobilityBonus.tunableSize +
                                     KingMobilityBonus.tunableSize +
                                     KnightThreatsBonus.tunableSize +
@@ -174,6 +175,7 @@ public:
         RookKingRingAttacksBonus.add(result);
         QueenKingRingAttacksBonus.add(result);
         PawnPushThreatBonus.add(result);
+        RookXRayMobilityBonus.add(result);
 
         // Arrays
         PassedPawnPushBonus.add(result);
@@ -400,6 +402,9 @@ public:
         name = NAME(PawnPushThreatBonus);
         PawnPushThreatBonus.to_csharp(parameters, ss, name);
 
+        name = NAME(RookXRayMobilityBonus);
+        RookXRayMobilityBonus.to_csharp(parameters, ss, name);
+
         // Arrays
         name = NAME(PassedPawnPushBonus);
         PassedPawnPushBonus.to_csharp(parameters, ss, name);
@@ -596,6 +601,9 @@ public:
 
         name = NAME(PawnPushThreatBonus);
         PawnPushThreatBonus.to_cpp(parameters, ss, name);
+
+        name = NAME(RookXRayMobilityBonus);
+        RookXRayMobilityBonus.to_cpp(parameters, ss, name);
 
         // Arrays
         name = NAME(PassedPawnPushBonus);
@@ -895,6 +903,16 @@ int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket
     const auto mobilityCount = chess::builtin::popcount(attacks & squaresToExcludeFromMobility);
     int packedBonus = RookMobilityBonus.packed[mobilityCount];
     IncrementCoefficients(coefficients, RookMobilityBonus.index + mobilityCount, color);
+
+    // X-ray mobility
+    const auto sameSideRooksAndQueens =
+        GetPieceSwappingEndianness(board, chess::PieceType::ROOK, color) |
+        GetPieceSwappingEndianness(board, chess::PieceType::QUEEN, color);
+
+    const auto xRayAttacks = chess::attacks::rook(static_cast<chess::Square>(squareIndex), occupancy & (~sameSideRooksAndQueens)).getBits() & (~attacks);
+    const auto xRayMobilityCount = chess::builtin::popcount(xRayAttacks & squaresToExcludeFromMobility);
+    packedBonus += RookXRayMobilityBonus.packed * xRayMobilityCount;
+    IncrementCoefficients(coefficients, RookXRayMobilityBonus.index, color, xRayMobilityCount);
 
     // King ring attacks
     const auto kingRing = KingRing[oppositeSideKingSquare];
