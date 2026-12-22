@@ -27,6 +27,7 @@ const static size_t numParameters = psqtIndexCount +
                                     // DoubledPawnPenalty.size
                                     KingShieldBonus.size +
                                     KingShieldNonAttackedBonus.size +
+                                    WeakKingRingSquarePenalty.size +
                                     BishopPairBonus.size +
                                     BishopCorneredPenalty.size +
                                     BishopCorneredAndBlockedPenalty.size +
@@ -161,6 +162,7 @@ public:
         // DoubledPawnPenalty.add(result);
         KingShieldBonus.add(result);
         KingShieldNonAttackedBonus.add(result);
+        WeakKingRingSquarePenalty.add(result);
         BishopPairBonus.add(result);
         BishopCorneredPenalty.add(result);
         BishopCorneredAndBlockedPenalty.add(result);
@@ -361,6 +363,9 @@ public:
         name = NAME(KingShieldNonAttackedBonus);
         KingShieldNonAttackedBonus.to_csharp(parameters, ss, name);
 
+        name = NAME(WeakKingRingSquarePenalty);
+        WeakKingRingSquarePenalty.to_csharp(parameters, ss, name);
+
         name = NAME(BishopPairBonus);
         BishopPairBonus.to_csharp(parameters, ss, name);
 
@@ -557,6 +562,9 @@ public:
 
         name = NAME(KingShieldNonAttackedBonus);
         KingShieldNonAttackedBonus.to_cpp(parameters, ss, name);
+
+        name = NAME(WeakKingRingSquarePenalty);
+        WeakKingRingSquarePenalty.to_cpp(parameters, ss, name);
 
         name = NAME(BishopPairBonus);
         BishopPairBonus.to_cpp(parameters, ss, name);
@@ -1195,6 +1203,23 @@ int KingAdditionalEvaluation(int squareIndex, int bucket, const u64 opponentPawn
     IncrementCoefficients(coefficients, KingShieldNonAttackedBonus.index, kingSide, nonAttackedKingShieldCount);
 
     return packedBonus;
+}
+
+int WeakKingRingSquares(int kingSquare, const chess::Color &color, coefficients_t &coefficients, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide)
+{
+    const auto offset = color == chess::Color::WHITE ? 0 : 6;
+
+    const auto protectedSquares = attacks[static_cast<int>(chess::PieceType::PAWN) + offset] |
+                                  attacks[static_cast<int>(chess::PieceType::KNIGHT) + offset] |
+                                  attacks[static_cast<int>(chess::PieceType::BISHOP) + offset] |
+                                  attacks[static_cast<int>(chess::PieceType::ROOK) + offset];
+
+    const auto weakSquares = KingRing[kingSquare] & attacksBySide[static_cast<int>(~color)] & (~protectedSquares);
+    const auto weakSquaresCount = chess::builtin::popcount(weakSquares);
+
+    IncrementCoefficients(coefficients, WeakKingRingSquarePenalty.index, color, weakSquaresCount);
+
+    return WeakKingRingSquarePenalty.packed * weakSquaresCount;
 }
 
 int PawnIslands(const u64 bitboard)
@@ -1858,6 +1883,10 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     const auto totalKingRingBlackAttacks = std::min(13, totalKingRingAttacks[static_cast<int>(chess::Color::BLACK)]);
     packedScore -= TotalKingRingAttacksBonus.packed[totalKingRingBlackAttacks];
     IncrementCoefficients(coefficients, TotalKingRingAttacksBonus.index + totalKingRingBlackAttacks - TotalKingRingAttacksBonus.start, chess::Color::BLACK);
+
+    // Weak king ring squares
+    packedScore += WeakKingRingSquares(whiteKing, chess::Color::WHITE, coefficients, attacks, attacksBySide);
+    packedScore -= WeakKingRingSquares(blackKing, chess::Color::BLACK, coefficients, attacks, attacksBySide);
 
     // Bishop pair bonus
     if (chess::builtin::popcount(whiteBishops) >= 2)
