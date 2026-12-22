@@ -33,6 +33,7 @@ const static size_t numParameters = psqtIndexCount +
                                     BishopCorneredAndBlockedPenalty.size +
                                     BishopInUnblockedLongDiagonalBonus.size +
                                     PieceAttackedByPawnPenalty.size +
+                                    RestrictedSquaresBonus.size +
                                     PawnKingRingAttacksBonus.size +   // 3
                                     KnightKingRingAttacksBonus.size + // 3
                                     KnightOutpostBonus.size +
@@ -168,6 +169,7 @@ public:
         BishopCorneredAndBlockedPenalty.add(result);
         BishopInUnblockedLongDiagonalBonus.add(result);
         PieceAttackedByPawnPenalty.add(result);
+        RestrictedSquaresBonus.add(result);
         PawnKingRingAttacksBonus.add(result);
         KnightKingRingAttacksBonus.add(result);
         KnightOutpostBonus.add(result);
@@ -381,6 +383,9 @@ public:
         name = NAME(PieceAttackedByPawnPenalty);
         PieceAttackedByPawnPenalty.to_csharp(parameters, ss, name);
 
+        name = NAME(RestrictedSquaresBonus);
+        RestrictedSquaresBonus.to_csharp(parameters, ss, name);
+
         name = NAME(PawnKingRingAttacksBonus);
         PawnKingRingAttacksBonus.to_csharp(parameters, ss, name);
 
@@ -580,6 +585,9 @@ public:
 
         name = NAME(PieceAttackedByPawnPenalty);
         PieceAttackedByPawnPenalty.to_cpp(parameters, ss, name);
+
+        name = NAME(RestrictedSquaresBonus);
+        RestrictedSquaresBonus.to_cpp(parameters, ss, name);
 
         name = NAME(PawnKingRingAttacksBonus);
         PawnKingRingAttacksBonus.to_cpp(parameters, ss, name);
@@ -1289,15 +1297,25 @@ int DoubledPawns(coefficients_t &coefficients, const u64 whitePawns, const u64 b
     return packedBonus;
 }
 
-std::array<u64, 12> CalculateAttacks(const chess::Board &board)
+/// Also fills doubleAttacksBySide with the squares attacked at least twice by each side
+std::array<u64, 12> CalculateAttacks(const chess::Board &board, std::array<u64, 2> &doubleAttacksBySide)
 {
     const auto occupancy = __builtin_bswap64(board.occ().getBits());
 
     std::array<u64, 12> pieceAttacks = {};
+    doubleAttacksBySide = {0, 0};
 
     for (auto color : {chess::Color::WHITE, chess::Color::BLACK})
     {
         const auto offset = color == chess::Color::WHITE ? 0 : 6;
+
+        u64 sideAttacks = 0;
+        const auto addAttacks = [&](const int pieceIndex, const u64 attacks)
+        {
+            pieceAttacks[pieceIndex + offset] |= attacks;
+            doubleAttacksBySide[static_cast<int>(color)] |= sideAttacks & attacks;
+            sideAttacks |= attacks;
+        };
 
         auto pawns = GetPieceSwappingEndianness(board, chess::PieceType::PAWN, color);
         while (pawns != 0)
@@ -1307,7 +1325,7 @@ std::array<u64, 12> CalculateAttacks(const chess::Board &board)
 
             // Using oppositeColor here instead of color because of little/big endian
             const auto attacks = chess::attacks::pawn(~color, static_cast<chess::Square>(pieceSquareIndex)).getBits();
-            pieceAttacks[static_cast<int>(chess::PieceType::PAWN) + offset] |= attacks;
+            addAttacks(static_cast<int>(chess::PieceType::PAWN), attacks);
         }
 
         auto knights = GetPieceSwappingEndianness(board, chess::PieceType::KNIGHT, color);
@@ -1317,7 +1335,7 @@ std::array<u64, 12> CalculateAttacks(const chess::Board &board)
             ResetLS1B(knights);
 
             const auto attacks = chess::attacks::knight(static_cast<chess::Square>(pieceSquareIndex)).getBits();
-            pieceAttacks[static_cast<int>(chess::PieceType::KNIGHT) + offset] |= attacks;
+            addAttacks(static_cast<int>(chess::PieceType::KNIGHT), attacks);
         }
 
         auto bishops = GetPieceSwappingEndianness(board, chess::PieceType::BISHOP, color);
@@ -1327,7 +1345,7 @@ std::array<u64, 12> CalculateAttacks(const chess::Board &board)
             ResetLS1B(bishops);
 
             const auto attacks = chess::attacks::bishop(static_cast<chess::Square>(pieceSquareIndex), occupancy).getBits();
-            pieceAttacks[static_cast<int>(chess::PieceType::BISHOP) + offset] |= attacks;
+            addAttacks(static_cast<int>(chess::PieceType::BISHOP), attacks);
         }
 
         auto rooks = GetPieceSwappingEndianness(board, chess::PieceType::ROOK, color);
@@ -1337,7 +1355,7 @@ std::array<u64, 12> CalculateAttacks(const chess::Board &board)
             ResetLS1B(rooks);
 
             const auto attacks = chess::attacks::rook(static_cast<chess::Square>(pieceSquareIndex), occupancy).getBits();
-            pieceAttacks[static_cast<int>(chess::PieceType::ROOK) + offset] |= attacks;
+            addAttacks(static_cast<int>(chess::PieceType::ROOK), attacks);
         }
 
         auto queens = GetPieceSwappingEndianness(board, chess::PieceType::QUEEN, color);
@@ -1347,7 +1365,7 @@ std::array<u64, 12> CalculateAttacks(const chess::Board &board)
             ResetLS1B(queens);
 
             const auto attacks = chess::attacks::queen(static_cast<chess::Square>(pieceSquareIndex), occupancy).getBits();
-            pieceAttacks[static_cast<int>(chess::PieceType::QUEEN) + offset] |= attacks;
+            addAttacks(static_cast<int>(chess::PieceType::QUEEN), attacks);
         }
 
         auto kings = GetPieceSwappingEndianness(board, chess::PieceType::KING, color);
@@ -1357,7 +1375,7 @@ std::array<u64, 12> CalculateAttacks(const chess::Board &board)
             ResetLS1B(kings);
 
             const auto attacks = chess::attacks::king(static_cast<chess::Square>(pieceSquareIndex)).getBits();
-            pieceAttacks[static_cast<int>(chess::PieceType::KING) + offset] |= attacks;
+            addAttacks(static_cast<int>(chess::PieceType::KING), attacks);
         }
     }
 
@@ -1381,6 +1399,23 @@ std::array<u64, 2> CalculateSideAttacks(const std::array<u64, 12> &attacks)
     }
 
     return sideAttacks;
+}
+
+int RestrictedSquares(const chess::Color &color, coefficients_t &coefficients, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide, const std::array<u64, 2> &doubleAttacksBySide)
+{
+    const auto side = static_cast<int>(color);
+    const auto oppositeSide = static_cast<int>(~color);
+    const auto oppositeSideOffset = color == chess::Color::WHITE ? 6 : 0;
+
+    const auto stronglyProtectedSquares = attacks[static_cast<int>(chess::PieceType::PAWN) + oppositeSideOffset] |
+                                          (doubleAttacksBySide[oppositeSide] & ~doubleAttacksBySide[side]);
+
+    const auto restrictedSquares = attacksBySide[side] & attacksBySide[oppositeSide] & ~stronglyProtectedSquares;
+    const auto restrictedSquaresCount = chess::builtin::popcount(restrictedSquares);
+
+    IncrementCoefficients(coefficients, RestrictedSquaresBonus.index, color, restrictedSquaresCount);
+
+    return RestrictedSquaresBonus.packed * restrictedSquaresCount;
 }
 
 int Threats(const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide)
@@ -1702,7 +1737,8 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     const auto whiteBucket = PSQTBucketLayout[whiteKing];
     const auto blackBucket = PSQTBucketLayout[blackKing ^ 56];
 
-    const auto attacks = CalculateAttacks(board);
+    std::array<u64, 2> doubleAttacksBySide;
+    const auto attacks = CalculateAttacks(board, doubleAttacksBySide);
     const auto attacksBySide = CalculateSideAttacks(attacks);
 
     std::array<int, 2> totalKingRingAttacks = {0, 0};
@@ -1920,6 +1956,10 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     IncrementCoefficients(coefficients, PawnIslandsBonus.index + blackPawnIslands - PawnIslandsBonus.start, chess::Color::BLACK);
 
     packedScore += DoubledPawns(coefficients, whitePawns, blackPawns);
+
+    // Restricted squares
+    packedScore += RestrictedSquares(chess::Color::WHITE, coefficients, attacks, attacksBySide, doubleAttacksBySide);
+    packedScore -= RestrictedSquares(chess::Color::BLACK, coefficients, attacks, attacksBySide, doubleAttacksBySide);
 
     // Threats
     packedScore += Threats(board, chess::Color::WHITE, coefficients, attacks, attacksBySide);
