@@ -1674,15 +1674,10 @@ u64 SafeCheckSquares(const chess::Board &board, const chess::Color &color, const
 {
     const auto side = static_cast<int>(color);
     const auto oppositeSide = static_cast<int>(~color);
-    const auto oppositeSideOffset = color == chess::Color::WHITE ? 6 : 0;
-
-    const auto onlyAttackedByKingOrQueen = (attacks[static_cast<int>(chess::PieceType::KING) + oppositeSideOffset] |
-                                            attacks[static_cast<int>(chess::PieceType::QUEEN) + oppositeSideOffset]) &
-                                           (~doubleAttacksBySide[oppositeSide]);
 
     return ~__builtin_bswap64(board.us(color).getBits()) &
            (~attacksBySide[oppositeSide] |
-            (onlyAttackedByKingOrQueen & doubleAttacksBySide[side]));
+                (doubleAttacksBySide[side] & (~doubleAttacksBySide[oppositeSide])));
 }
 
 int Checks(const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, KingDanger &kingDanger, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide, const std::array<u64, 2> &doubleAttacksBySide)
