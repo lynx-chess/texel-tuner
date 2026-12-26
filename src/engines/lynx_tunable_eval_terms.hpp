@@ -6274,32 +6274,24 @@ constexpr static std::array<std::array<int, 64>, PSQTBucketCount> EndGameEnemyKi
 
 TunableSingle KingShieldBonus(-41, 5);
 TunableSingle KingShieldNonAttackedBonus(12, 1);
-TunableSingle WeakKingRingSquarePenalty(-15, 0);
 TunableSingle BishopPairBonus(29, 70);
 TunableSingle BishopCorneredPenalty(-50, 17);
 TunableSingle BishopCorneredAndBlockedPenalty(-123, -150);
 TunableSingle BishopInUnblockedLongDiagonalBonus(17, 11);
 TunableSingle PieceAttackedByPawnPenalty(-62, -42);
-TunableSingle PawnKingRingAttacksBonus(24, -4);
-TunableSingle KnightKingRingAttacksBonus(29, -12);
+TunableSingle PawnKingRingAttacksBonus(-11, -3);
+TunableSingle KnightKingRingAttacksBonus(-13, -9);
 TunableSingle KnightOutpostBonus(27, 12);
 TunableSingle KnightReachableOutpostBonus(21, 14);
-TunableSingle BishopKingRingAttacksBonus(16, -3);
-TunableSingle RookKingRingAttacksBonus(3, -1);
-TunableSingle QueenKingRingAttacksBonus(7, -0);
+TunableSingle BishopKingRingAttacksBonus(-17, -1);
+TunableSingle RookKingRingAttacksBonus(-27, 0);
+TunableSingle QueenKingRingAttacksBonus(-25, -7);
 TunableSingle PawnPushThreatBonus(21, 17);
 TunableArray PassedPawnPushBonus(
 	chess::PieceType::PAWN,
 	std::vector<int>{0, 0, 2, -1, 5, 9, 3, 17},
 	std::vector<int>{0, 0, 5, 2, 20, 38, 80, 135},
 	2,
-	0);
-
-TunableArray TotalKingRingAttacksBonus(
-	chess::PieceType::PAWN,
-	std::vector<int>{21, -5, -24, -36, -39, -32, -14, 15, 62, 123, 187, 305, 193, 171},
-	std::vector<int>{2, -6, -2, 1, 0, 0, 5, 7, 7, -8, -22, -110, 57, 33},
-	0,
 	0);
 
 TunableArray PieceProtectedByPawnBonus(
@@ -6360,15 +6352,15 @@ TunableArray BadBishop_BlockedCentralPawnsPenalty(
 
 TunableArray SafeCheckBonus(
 	chess::PieceType::PAWN,
-	std::vector<int>{0, 74, 21, 56, 32},
-	std::vector<int>{0, -2, 20, 3, 22},
+	std::vector<int>{0, 59, 3, 13, 10},
+	std::vector<int>{0, -3, 21, 8, 12},
 	1,
 	0);
 
 TunableArray UnsafeCheckBonus(
 	chess::PieceType::PAWN,
-	std::vector<int>{0, 13, 12, 15, 5},
-	std::vector<int>{0, -3, 15, 4, 10},
+	std::vector<int>{0, 8, -1, -14, 1},
+	std::vector<int>{0, -2, 14, 7, 9},
 	1,
 	0);
 
@@ -7064,3 +7056,13 @@ TunableArrayBucketed SemiOpenFileRookEnemyBonus(
 
 	}},
 	0);
+
+TunableKingDanger KingDangerPawnRingAttack({55}, 0);
+TunableKingDanger KingDangerKnightRingAttack({68}, 0);
+TunableKingDanger KingDangerBishopRingAttack({52}, 0);
+TunableKingDanger KingDangerRookRingAttack({44}, 0);
+TunableKingDanger KingDangerQueenRingAttack({53}, 0);
+TunableKingDanger KingDangerWeakRingSquare({25}, 0);
+TunableKingDanger KingDangerNoQueen({-71}, 0);
+TunableKingDanger KingDangerSafeCheck({0, 30, 52, 70, 51}, 1);
+TunableKingDanger KingDangerUnsafeCheck({0, 9, 27, 55, 6}, 1);

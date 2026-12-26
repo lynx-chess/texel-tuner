@@ -21,6 +21,9 @@ struct EvalResult
     coefficients_t coefficients;
     tune_t score;
     tune_t endgame_scale = 1;
+
+    // Attacking side: (White, Black)
+    std::array<coefficients_t, 2> king_danger_coefficients{};
 };
 
 #if TAPERED
