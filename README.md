@@ -192,8 +192,11 @@ Maximum number of how many threads various tuning operations will take. Recommen
 ### print_data_entries
 If set to `true`, will print information about each entry while loading the data set. Should only enable if debugging.
 
-### data_load_print_interval
-How often to print progress while loading data.
+### block_size
+How many positions are stored together. Each block is parsed by a single thread.
+
+### read_buffer_size
+Size in bytes of the buffer used to read the data sources. Keep it under 32 KB if they're in a Windows drive and the tuner runs in WSL, because bigger reads can fail there.
 
 ## Build
 Cmake / make // TODO
