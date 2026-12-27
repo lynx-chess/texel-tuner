@@ -1,6 +1,7 @@
 #ifndef BASE_H
 #define BASE_H
 
+#include <algorithm>
 #include <cstdint>
 #include <array>
 #include <vector>
@@ -107,6 +108,34 @@ void get_coefficient_array_2d(coefficients_t& coefficients, const T& trace, cons
     for (int i = 0; i < size1; i++)
     {
         get_coefficient_array(coefficients, trace[i], size2);
+    }
+}
+
+template<typename Action>
+void for_each_coefficient(const coefficients_t& coefficients, Action action)
+{
+    constexpr size_t group_size = 32;
+    for (size_t start = 0; start < coefficients.size(); start += group_size)
+    {
+        const auto end = std::min(start + group_size, coefficients.size());
+
+        int16_t any = 0;
+        for (size_t i = start; i < end; i++)
+        {
+            any |= coefficients[i];
+        }
+        if (any == 0)
+        {
+            continue;
+        }
+
+        for (size_t i = start; i < end; i++)
+        {
+            if (coefficients[i] != 0)
+            {
+                action(i, coefficients[i]);
+            }
+        }
     }
 }
 
