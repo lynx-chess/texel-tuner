@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -22,6 +23,41 @@ using namespace Tuner;
 #ifndef TAPERED
 static_assert(false, "Tuner requires TAPERED to be defined")
 #endif
+
+// Optional: non-linear king danger, for engines whose eval includes in the midgame score
+//   AdjustKingDanger(black king danger) - AdjustKingDanger(white king danger),
+//   each danger being a linear combination of parameters.
+// Requirements: populate EvalResult::king_danger_coefficients and define:
+// - king_danger_index(): index of the first king danger parameter. They're the last ones and have no linear coefficients
+// - king_danger_activation(danger) and its derivative, king_danger_derivative(danger)
+// - king_danger_start_epoch, optional, 0 by default: first epoch where those parameters are tuned, keeping their current values until then.
+// Tuning always start from their current values, even with retune_from_zero, to prevent them from getting stick in some poo local optimum
+// Engines that do not define these members are unaffected.
+template <class T> int32_t king_danger_index()
+{
+    if constexpr (requires { T::king_danger_index(); }) return T::king_danger_index();
+    else return 0;
+}
+template <class T> constexpr int32_t king_danger_start_epoch()
+{
+    if constexpr (requires { T::king_danger_start_epoch; }) return T::king_danger_start_epoch;
+    else return 0;
+}
+template <class T> int32_t linear_parameter_count(const int32_t parameter_count)
+{
+    if constexpr (requires { T::king_danger_index(); }) return T::king_danger_index();
+    else return parameter_count;
+}
+template <class T> tune_t king_danger_activation(const tune_t danger)
+{
+    if constexpr (requires { T::king_danger_activation(danger); }) return T::king_danger_activation(danger);
+    else return 0;
+}
+template <class T> tune_t king_danger_derivative(const tune_t danger)
+{
+    if constexpr (requires { T::king_danger_derivative(danger); }) return T::king_danger_derivative(danger);
+    else return 0;
+}
 
 struct WdlMarker
 {
@@ -39,6 +75,7 @@ struct Entry
 {
     uint32_t coeff_offset;
     uint16_t coeff_count;
+    array<uint8_t, 2> king_danger_coeff_count;
     tune_t wdl;
     bool white_to_move;
     tune_t additional_score;
@@ -107,7 +144,7 @@ static tune_t get_fen_wdl(const string& original_fen, const bool original_white_
     }
 
     return wdl;
-}   
+}
 
 static bool get_fen_color_to_move(const string& fen)
 {
@@ -127,8 +164,9 @@ static void print_elapsed(high_resolution_clock::time_point start)
      cout << "[" << elapsed_seconds << "s]" << std::endl;
 }
 
-static void get_coefficient_entries(const coefficients_t& coefficients, vector<CoefficientEntry>& all_coefficients, Entry& entry, int32_t parameter_count)
+static void get_coefficient_entries(const EvalResult& eval_result, vector<CoefficientEntry>& all_coefficients, Entry& entry, int32_t parameter_count)
 {
+    const auto& coefficients = eval_result.coefficients;
     if(static_cast<int32_t>(coefficients.size()) != parameter_count)
     {
         throw runtime_error("Parameter count mismatch");
@@ -147,14 +185,55 @@ static void get_coefficient_entries(const coefficients_t& coefficients, vector<C
     }
 
     entry.coeff_count = static_cast<uint16_t>(all_coefficients.size() - entry.coeff_offset);
+
+    for (size_t side = 0; side < eval_result.king_danger_coefficients.size(); side++)
+    {
+        const auto& king_danger_coefficients = eval_result.king_danger_coefficients[side];
+        const auto start = all_coefficients.size();
+
+        for (int32_t i = 0; i < static_cast<int32_t>(king_danger_coefficients.size()); i++)
+        {
+            if (king_danger_coefficients[i] != 0)
+            {
+                all_coefficients.push_back(CoefficientEntry{king_danger_coefficients[i], static_cast<int16_t>(king_danger_index<TuneEval>() + i)});
+            }
+        }
+
+        entry.king_danger_coeff_count[side] = static_cast<uint8_t>(all_coefficients.size() - start);
+    }
 }
+
+#if TAPERED
+static tune_t king_danger_eval(const Entry& entry, const CoefficientEntry* coefficients, const parameters_t& parameters, array<tune_t, 2>& danger)
+{
+    tune_t score = 0;
+    const auto* king_danger_coefficients = coefficients + entry.coeff_count;
+
+    for (size_t side = 0; side < danger.size(); side++)
+    {
+        danger[side] = 0;
+        for (uint8_t ci = 0; ci < entry.king_danger_coeff_count[side]; ci++)
+        {
+            const auto& coefficient = king_danger_coefficients[ci];
+            danger[side] += coefficient.value * parameters[coefficient.index][static_cast<int32_t>(PhaseStages::Midgame)];
+        }
+
+        const auto activation = king_danger_activation<TuneEval>(danger[side]);
+        score += side == 0 ? activation : -activation;
+
+        king_danger_coefficients += entry.king_danger_coeff_count[side];
+    }
+
+    return score;
+}
+#endif
 
 static tune_t linear_eval(const Entry& entry, const CoefficientEntry* all_coefficients, const parameters_t& parameters)
 {
     tune_t score = entry.additional_score;
     const auto* coefficients = all_coefficients + entry.coeff_offset;
     const auto count = entry.coeff_count;
-#if TAPERED 
+#if TAPERED
     tune_t midgame = 0;
     tune_t endgame = 0;
     for (uint16_t ci = 0; ci < count; ci++)
@@ -163,6 +242,10 @@ static tune_t linear_eval(const Entry& entry, const CoefficientEntry* all_coeffi
         midgame += coefficient.value * parameters[coefficient.index][static_cast<int32_t>(PhaseStages::Midgame)];
         endgame += coefficient.value * parameters[coefficient.index][static_cast<int32_t>(PhaseStages::Endgame)];
     }
+
+    array<tune_t, 2> king_danger;
+    midgame += king_danger_eval(entry, coefficients, parameters, king_danger);
+
     score += (midgame * entry.phase + endgame * entry.endgame_scale * (24 - entry.phase)) / 24;
 #else
     for (uint16_t ci = 0; ci < count; ci++)
@@ -394,7 +477,7 @@ static tune_t quiescence(chess::Board& board, const parameters_t& parameters, pv
 #if TAPERED
     entry.endgame_scale = eval_result.endgame_scale;
 #endif
-    get_coefficient_entries(eval_result.coefficients, scratch, entry, static_cast<int32_t>(parameters.size()));
+    get_coefficient_entries(eval_result, scratch, entry, static_cast<int32_t>(parameters.size()));
 #if TAPERED
     entry.phase = get_phase(board);
 #endif
@@ -579,7 +662,7 @@ static void parse_fen(const bool side_to_move_wdl, const parameters_t& parameter
     const bool original_white_to_move = get_fen_color_to_move(original_fen);
     //cout << (entry.white_to_move ? "w" : "b") << " ";
     entry.wdl = get_fen_wdl(original_fen, original_white_to_move, side_to_move_wdl);
-    get_coefficient_entries(eval_result.coefficients, all_coefficients, entry, static_cast<int32_t>(parameters.size()));
+    get_coefficient_entries(eval_result, all_coefficients, entry, static_cast<int32_t>(parameters.size()));
 #if TAPERED
     entry.phase = get_phase(board);
 #endif
@@ -788,6 +871,10 @@ static void eval_and_update_gradient(parameters_t& gradient, const Entry& entry,
         midgame += coefficient.value * params[coefficient.index][static_cast<int32_t>(PhaseStages::Midgame)];
         endgame += coefficient.value * params[coefficient.index][static_cast<int32_t>(PhaseStages::Endgame)];
     }
+
+    array<tune_t, 2> king_danger;
+    midgame += king_danger_eval(entry, coefficients, params, king_danger);
+
     score += (midgame * entry.phase + endgame * entry.endgame_scale * (24 - entry.phase)) / 24;
 #else
     for (uint16_t ci = 0; ci < count; ci++)
@@ -816,6 +903,22 @@ static void eval_and_update_gradient(parameters_t& gradient, const Entry& entry,
         gradient[coefficient.index] += res * coefficient.value;
 #endif
     }
+
+#if TAPERED
+    const auto* king_danger_coefficients = coefficients + count;
+    for (size_t side = 0; side < king_danger.size(); side++)
+    {
+        const auto king_danger_base = (side == 0 ? mg_base : -mg_base) * king_danger_derivative<TuneEval>(king_danger[side]);
+
+        for (uint8_t ci = 0; ci < entry.king_danger_coeff_count[side]; ci++)
+        {
+            const auto& coefficient = king_danger_coefficients[ci];
+            gradient[coefficient.index][static_cast<int32_t>(PhaseStages::Midgame)] += king_danger_base * coefficient.value;
+        }
+
+        king_danger_coefficients += entry.king_danger_coeff_count[side];
+    }
+#endif
 }
 
 static void compute_gradient(ThreadPool& thread_pool, parameters_t& gradient, array<parameters_t, thread_count>& thread_gradients, const vector<Entry>& entries, const CoefficientEntry* all_coefficients, const parameters_t& params, tune_t K)
@@ -927,7 +1030,7 @@ void Tuner::run(const std::vector<DataSource>& sources)
 
     if constexpr (TuneEval::retune_from_zero)
     {
-        for (auto& parameter : parameters)
+        for (auto& parameter : span(parameters).first(linear_parameter_count<TuneEval>(parameters.size())))
         {
 #if TAPERED
             parameter[static_cast<int>(PhaseStages::Midgame)] = static_cast<tune_t>(0);
@@ -991,7 +1094,7 @@ void Tuner::run(const std::vector<DataSource>& sources)
 #else
         std::fill(gradient.begin(), gradient.end(), static_cast<tune_t>(0));
 #endif
-        
+
         compute_gradient(thread_pool, gradient, thread_gradients, entries, all_coeff_ptr, parameters, K);
 
         beta1_power *= beta1;
@@ -1004,7 +1107,11 @@ void Tuner::run(const std::vector<DataSource>& sources)
             bias_correction2 = 1 - beta2_power;
         }
 
-        for (int parameter_index = 0; parameter_index < parameters.size(); parameter_index++) {
+        const auto tuned_parameter_count = epoch < king_danger_start_epoch<TuneEval>()
+            ? linear_parameter_count<TuneEval>(parameters.size())
+            : static_cast<int32_t>(parameters.size());
+
+        for (int parameter_index = 0; parameter_index < tuned_parameter_count; parameter_index++) {
 #if TAPERED
             for(int phase_stage = 0; phase_stage < 2; phase_stage++)
             {
@@ -1032,7 +1139,7 @@ void Tuner::run(const std::vector<DataSource>& sources)
             const tune_t corrected_velocity = velocity[parameter_index] / bias_correction2;
             parameters[parameter_index] -= learning_rate * corrected_momentum / (1e-8 + sqrt(corrected_velocity));
 #endif
-            
+
         }
 
         if (epoch % 100 == 0)

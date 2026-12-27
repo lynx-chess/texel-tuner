@@ -23,11 +23,22 @@
 using u64 = uint64_t;
 
 constexpr int enemyKingBaseIndex = psqtIndexCount / 2;
+constexpr int maxKingDanger = 2048;
+
+const static size_t numKingDangerParameters = KingDangerPawnRingAttack.tunableSize +
+                                              KingDangerKnightRingAttack.tunableSize +
+                                              KingDangerBishopRingAttack.tunableSize +
+                                              KingDangerRookRingAttack.tunableSize +
+                                              KingDangerQueenRingAttack.tunableSize +
+                                              KingDangerWeakRingSquare.tunableSize +
+                                              KingDangerNoQueen.tunableSize +
+                                              KingDangerSafeCheck.tunableSize +
+                                              KingDangerUnsafeCheck.tunableSize;
+
 const static size_t numParameters = psqtIndexCount +
                                     // DoubledPawnPenalty.size
                                     KingShieldBonus.size +
                                     KingShieldNonAttackedBonus.size +
-                                    WeakKingRingSquarePenalty.size +
                                     BishopPairBonus.size +
                                     BishopCorneredPenalty.size +
                                     BishopCorneredAndBlockedPenalty.size +
@@ -45,7 +56,6 @@ const static size_t numParameters = psqtIndexCount +
 
                                     // Arrays
                                     PassedPawnPushBonus.tunableSize +       // 6
-                                    TotalKingRingAttacksBonus.tunableSize + // 5, removing king
                                     PieceProtectedByPawnBonus.tunableSize + // 5, removing king
                                     IsolatedPawnPenalty.tunableSize +       // 8, files
                                     DoubledPawnPenalty.tunableSize +        // 8, files
@@ -86,13 +96,15 @@ const static size_t numParameters = psqtIndexCount +
                                     OpenFileRookBonus.size +
                                     SemiOpenFileRookBonus.size +
                                     OpenFileRookEnemyBonus.size +
-                                    SemiOpenFileRookEnemyBonus.size;
+                                    SemiOpenFileRookEnemyBonus.size +
+
+                                    numKingDangerParameters;
 
 class Lynx
 {
 
 public:
-    constexpr static tune_t preferred_k = 0;
+    constexpr static tune_t preferred_k = 2.5;
     constexpr static int32_t max_epoch = 5001;
     constexpr static bool retune_from_zero = true;
     constexpr static bool enable_qsearch = false;
@@ -101,10 +113,18 @@ public:
     constexpr static int32_t learning_rate_drop_interval = 10000;
     constexpr static tune_t learning_rate_drop_ratio = 1;
     constexpr static bool adam_bias_correction = false;
+    constexpr static int32_t king_danger_start_epoch = 0;
 
     constexpr static bool includes_additional_score = false;
     // constexpr static bool includes_additional_score = true;
     constexpr static bool supports_external_chess_eval = true;
+
+    // King danger: activation(danger of the black king) - activation(danger of the white king), only in the midgame.
+    // Quadratic when there's danger, linear when it's negative.
+    // Same function as KingDangerActivation in the engine, without its cap, which regular positions don't reach
+    static int32_t king_danger_index() { return static_cast<int32_t>(numParameters - numKingDangerParameters); }
+    static tune_t king_danger_activation(tune_t danger) { return danger * (128 + std::max<tune_t>(danger, 0)) / 1024; }
+    static tune_t king_danger_derivative(tune_t danger) { return (128 + (2 * std::max<tune_t>(danger, 0))) / 1024; }
 
     static parameters_t get_initial_parameters()
     {
@@ -163,7 +183,6 @@ public:
         // DoubledPawnPenalty.add(result);
         KingShieldBonus.add(result);
         KingShieldNonAttackedBonus.add(result);
-        WeakKingRingSquarePenalty.add(result);
         BishopPairBonus.add(result);
         BishopCorneredPenalty.add(result);
         BishopCorneredAndBlockedPenalty.add(result);
@@ -181,7 +200,6 @@ public:
 
         // Arrays
         PassedPawnPushBonus.add(result);
-        TotalKingRingAttacksBonus.add(result);
         PieceProtectedByPawnBonus.add(result);
         IsolatedPawnPenalty.add(result);
         DoubledPawnPenalty.add(result);
@@ -225,6 +243,18 @@ public:
         OpenFileRookEnemyBonus.add(result);
         SemiOpenFileRookEnemyBonus.add(result);
 
+        // King danger, always the last ones
+        assert(static_cast<int32_t>(result.size()) == king_danger_index());
+        KingDangerPawnRingAttack.add(result);
+        KingDangerKnightRingAttack.add(result);
+        KingDangerBishopRingAttack.add(result);
+        KingDangerRookRingAttack.add(result);
+        KingDangerQueenRingAttack.add(result);
+        KingDangerWeakRingSquare.add(result);
+        KingDangerNoQueen.add(result);
+        KingDangerSafeCheck.add(result);
+        KingDangerUnsafeCheck.add(result);
+
         assert(PassedPawnBonus.bucketTunableSize == 6);
         assert(PassedPawnEnemyBonus.bucketTunableSize == 6);
         assert(PassedPawnNoEnemiesAheadBonus.bucketTunableSize == 6);
@@ -237,7 +267,6 @@ public:
         assert(SemiOpenFileRookEnemyBonus.bucketTunableSize == 8);
 
         assert(PassedPawnPushBonus.tunableSize == 6);
-        assert(TotalKingRingAttacksBonus.tunableSize == 14);
         assert(PieceProtectedByPawnBonus.tunableSize == 5);
         assert(ConnectedRooksBonus.tunableSize == 8);
         assert(IsolatedPawnPenalty.tunableSize == 8);
@@ -365,9 +394,6 @@ public:
         name = NAME(KingShieldNonAttackedBonus);
         KingShieldNonAttackedBonus.to_csharp(parameters, ss, name);
 
-        name = NAME(WeakKingRingSquarePenalty);
-        WeakKingRingSquarePenalty.to_csharp(parameters, ss, name);
-
         name = NAME(BishopPairBonus);
         BishopPairBonus.to_csharp(parameters, ss, name);
 
@@ -413,9 +439,6 @@ public:
         // Arrays
         name = NAME(PassedPawnPushBonus);
         PassedPawnPushBonus.to_csharp(parameters, ss, name);
-
-        name = NAME(TotalKingRingAttacksBonus);
-        TotalKingRingAttacksBonus.to_csharp(parameters, ss, name);
 
         name = NAME(PieceProtectedByPawnBonus);
         PieceProtectedByPawnBonus.to_csharp(parameters, ss, name);
@@ -535,6 +558,34 @@ public:
         name = NAME(SemiOpenFileRookEnemyBonus);
         SemiOpenFileRookEnemyBonus.to_csharp(parameters, ss, name);
 
+        // King danger
+        name = NAME(KingDangerPawnRingAttack);
+        KingDangerPawnRingAttack.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerKnightRingAttack);
+        KingDangerKnightRingAttack.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerBishopRingAttack);
+        KingDangerBishopRingAttack.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerRookRingAttack);
+        KingDangerRookRingAttack.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerQueenRingAttack);
+        KingDangerQueenRingAttack.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerWeakRingSquare);
+        KingDangerWeakRingSquare.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerNoQueen);
+        KingDangerNoQueen.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerSafeCheck);
+        KingDangerSafeCheck.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerUnsafeCheck);
+        KingDangerUnsafeCheck.to_csharp(parameters, ss, name);
+
         if (isFinal)
         {
             std::cout << ss.str() << std::endl;
@@ -567,9 +618,6 @@ public:
 
         name = NAME(KingShieldNonAttackedBonus);
         KingShieldNonAttackedBonus.to_cpp(parameters, ss, name);
-
-        name = NAME(WeakKingRingSquarePenalty);
-        WeakKingRingSquarePenalty.to_cpp(parameters, ss, name);
 
         name = NAME(BishopPairBonus);
         BishopPairBonus.to_cpp(parameters, ss, name);
@@ -616,10 +664,6 @@ public:
         // Arrays
         name = NAME(PassedPawnPushBonus);
         PassedPawnPushBonus.to_cpp(parameters, ss, name);
-
-        name = NAME(TotalKingRingAttacksBonus);
-        TotalKingRingAttacksBonus.to_cpp(parameters, ss, name);
-        ss << "\n";
 
         name = NAME(PieceProtectedByPawnBonus);
         PieceProtectedByPawnBonus.to_cpp(parameters, ss, name);
@@ -749,6 +793,34 @@ public:
         name = NAME(SemiOpenFileRookEnemyBonus);
         SemiOpenFileRookEnemyBonus.to_cpp(parameters, ss, name);
 
+        // King danger
+        name = NAME(KingDangerPawnRingAttack);
+        KingDangerPawnRingAttack.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerKnightRingAttack);
+        KingDangerKnightRingAttack.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerBishopRingAttack);
+        KingDangerBishopRingAttack.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerRookRingAttack);
+        KingDangerRookRingAttack.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerQueenRingAttack);
+        KingDangerQueenRingAttack.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerWeakRingSquare);
+        KingDangerWeakRingSquare.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerNoQueen);
+        KingDangerNoQueen.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerSafeCheck);
+        KingDangerSafeCheck.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerUnsafeCheck);
+        KingDangerUnsafeCheck.to_cpp(parameters, ss, name);
+
         if (isFinal)
         {
             std::cout << ss.str() << std::endl;
@@ -799,6 +871,29 @@ void IncrementCoefficients(coefficients_t &coefficients, int index, const chess:
                                ? increment
                                : -increment;
 }
+
+struct KingDanger
+{
+    std::array<int, 2> danger{};
+    std::array<coefficients_t, 2> coefficients{coefficients_t(numKingDangerParameters), coefficients_t(numKingDangerParameters)};
+
+    void Increase(const chess::Color &attackingSide, const TunableKingDanger &weight, int count, int weightIndex = 0)
+    {
+        const auto side = static_cast<int>(attackingSide);
+
+        danger[side] += weight.value(weightIndex) * count;
+        coefficients[side][weight.coefficient_index(weightIndex) - Lynx::king_danger_index()] += count;
+    }
+
+    static int AdjustKingDanger(int danger)
+    {
+        danger = std::min(danger, maxKingDanger);
+
+        return (danger * (128 + std::max(danger, 0))) >> 10;
+    }
+
+    int Score() const { return AdjustKingDanger(danger[0]) - AdjustKingDanger(danger[1]); }
+};
 
 chess::U64 GetPieceSwappingEndianness(const chess::Board &board, const chess::PieceType &piece, const chess::Color &color)
 {
@@ -900,7 +995,7 @@ int PawnAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket
     return packedBonus;
 }
 
-int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, std::array<int, 2> &totalKingRingAttacks)
+int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, KingDanger &kingDanger)
 {
     const auto occupancy = __builtin_bswap64(board.occ().getBits());
     const auto attacks = chess::attacks::rook(static_cast<chess::Square>(squareIndex), occupancy).getBits();
@@ -918,7 +1013,7 @@ int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket
     packedBonus += RookKingRingAttacksBonus.packed * kingRingAttacksCount;
     IncrementCoefficients(coefficients, RookKingRingAttacksBonus.index, color, kingRingAttacksCount);
 
-    totalKingRingAttacks[static_cast<int>(color)] += kingRingAttacksCount;
+    kingDanger.Increase(color, KingDangerRookRingAttack, kingRingAttacksCount);
 
     // Open file
     if (((GetPieceSwappingEndianness(board, chess::PieceType::PAWN, chess::Color::WHITE) | GetPieceSwappingEndianness(board, chess::PieceType::PAWN, chess::Color::BLACK)) & FileMasks[squareIndex]) == 0)
@@ -962,7 +1057,7 @@ int RookAdditionalEvaluation(int squareIndex, int bucket, int oppositeSideBucket
     return packedBonus;
 }
 
-int KnightAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, std::array<int, 2> &totalKingRingAttacks)
+int KnightAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, KingDanger &kingDanger)
 {
     const auto attacks = chess::attacks::knight(static_cast<chess::Square>(squareIndex)).getBits();
     const auto sameSidePawns = GetPieceSwappingEndianness(board, chess::PieceType::PAWN, color);
@@ -979,7 +1074,7 @@ int KnightAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, i
     packedBonus += KnightKingRingAttacksBonus.packed * kingRingAttacksCount;
     IncrementCoefficients(coefficients, KnightKingRingAttacksBonus.index, color, kingRingAttacksCount);
 
-    totalKingRingAttacks[static_cast<int>(color)] += kingRingAttacksCount;
+    kingDanger.Increase(color, KingDangerKnightRingAttack, kingRingAttacksCount);
 
     // Outposts: central ranks squares, protected by our pawns and that can't ever be attacked by enemy pawns
     const auto isWhite = color == chess::Color::WHITE;
@@ -1011,7 +1106,7 @@ int KnightAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, i
     return packedBonus;
 }
 
-int BishopAdditionalEvaluation(int squareIndex, int pieceIndex, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, std::array<int, 2> &totalKingRingAttacks)
+int BishopAdditionalEvaluation(int squareIndex, int pieceIndex, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, KingDanger &kingDanger)
 {
     const auto occupancy = __builtin_bswap64(board.occ().getBits());
     const auto attacks = chess::attacks::bishop(static_cast<chess::Square>(squareIndex), occupancy).getBits();
@@ -1029,7 +1124,7 @@ int BishopAdditionalEvaluation(int squareIndex, int pieceIndex, const u64 oppone
     packedBonus += BishopKingRingAttacksBonus.packed * kingRingAttacksCount;
     IncrementCoefficients(coefficients, BishopKingRingAttacksBonus.index, color, kingRingAttacksCount);
 
-    totalKingRingAttacks[static_cast<int>(color)] += kingRingAttacksCount;
+    kingDanger.Increase(color, KingDangerBishopRingAttack, kingRingAttacksCount);
 
     // Bad bishop - same color pawns
     const auto sameColorPawnsCount = chess::builtin::popcount(sameSidePawns &
@@ -1138,7 +1233,7 @@ int BishopAdditionalEvaluation(int squareIndex, int pieceIndex, const u64 oppone
     return packedBonus;
 }
 
-int QueenAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, std::array<int, 2> &totalKingRingAttacks)
+int QueenAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, int oppositeSideKingSquare, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, KingDanger &kingDanger)
 {
     const auto occupancy = __builtin_bswap64(board.occ().getBits());
     const auto attacks = chess::attacks::queen(static_cast<chess::Square>(squareIndex), occupancy).getBits();
@@ -1156,7 +1251,7 @@ int QueenAdditionalEvaluation(int squareIndex, const u64 opponentPawnAttacks, in
     packedBonus += QueenKingRingAttacksBonus.packed * kingRingAttacksCount;
     IncrementCoefficients(coefficients, QueenKingRingAttacksBonus.index, color, kingRingAttacksCount);
 
-    totalKingRingAttacks[static_cast<int>(color)] += kingRingAttacksCount;
+    kingDanger.Increase(color, KingDangerQueenRingAttack, kingRingAttacksCount);
 
     return packedBonus;
 }
@@ -1213,7 +1308,7 @@ int KingAdditionalEvaluation(int squareIndex, int bucket, const u64 opponentPawn
     return packedBonus;
 }
 
-int WeakKingRingSquares(int kingSquare, const chess::Color &color, coefficients_t &coefficients, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide)
+void WeakKingRingSquares(int kingSquare, const chess::Color &color, KingDanger &kingDanger, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide)
 {
     const auto offset = color == chess::Color::WHITE ? 0 : 6;
 
@@ -1225,9 +1320,7 @@ int WeakKingRingSquares(int kingSquare, const chess::Color &color, coefficients_
     const auto weakSquares = KingRing[kingSquare] & attacksBySide[static_cast<int>(~color)] & (~protectedSquares);
     const auto weakSquaresCount = chess::builtin::popcount(weakSquares);
 
-    IncrementCoefficients(coefficients, WeakKingRingSquarePenalty.index, color, weakSquaresCount);
-
-    return WeakKingRingSquarePenalty.packed * weakSquaresCount;
+    kingDanger.Increase(~color, KingDangerWeakRingSquare, weakSquaresCount);
 }
 
 int PawnIslands(const u64 bitboard)
@@ -1297,7 +1390,6 @@ int DoubledPawns(coefficients_t &coefficients, const u64 whitePawns, const u64 b
     return packedBonus;
 }
 
-/// Also fills doubleAttacksBySide with the squares attacked at least twice by each side
 std::array<u64, 12> CalculateAttacks(const chess::Board &board, std::array<u64, 2> &doubleAttacksBySide)
 {
     const auto occupancy = __builtin_bswap64(board.occ().getBits());
@@ -1601,16 +1693,32 @@ int Threats(const chess::Board &board, const chess::Color &color, coefficients_t
     return packedBonus;
 }
 
-int Checks(const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide)
+/// Squares from where a side can give check safely: those without own pieces that aren't attacked by the enemy,
+/// or that are only attacked once, by its king or queen, while being attacked at least twice by that side
+u64 SafeCheckSquares(const chess::Board &board, const chess::Color &color, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide, const std::array<u64, 2> &doubleAttacksBySide)
+{
+    const auto side = static_cast<int>(color);
+    const auto oppositeSide = static_cast<int>(~color);
+    const auto oppositeSideOffset = color == chess::Color::WHITE ? 6 : 0;
+
+    const auto onlyAttackedByKingOrQueen = (attacks[static_cast<int>(chess::PieceType::KING) + oppositeSideOffset] |
+                                            attacks[static_cast<int>(chess::PieceType::QUEEN) + oppositeSideOffset]) &
+                                           (~doubleAttacksBySide[oppositeSide]);
+
+    return ~__builtin_bswap64(board.us(color).getBits()) &
+           (~attacksBySide[oppositeSide] |
+            (onlyAttackedByKingOrQueen & doubleAttacksBySide[side]));
+}
+
+int Checks(const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, KingDanger &kingDanger, const std::array<u64, 12> &attacks, const std::array<u64, 2> &attacksBySide, const std::array<u64, 2> &doubleAttacksBySide)
 {
     int packedBonus = 0;
 
     const auto offset = color == chess::Color::WHITE ? 0 : 6;
-    const auto oppositeColor = ~color;
     const auto occupancy = __builtin_bswap64(board.occ().getBits());
 
     const auto oppositeSideKingSquare = chess::builtin::lsb(GetPieceSwappingEndianness(board, chess::PieceType::KING, ~color)).index();
-    const auto oppositeSideAttacks = attacksBySide[static_cast<int>(oppositeColor)];
+    const auto safeSquares = SafeCheckSquares(board, color, attacks, attacksBySide, doubleAttacksBySide);
 
     const std::array<u64, 5> checkThreats = {
         0,
@@ -1625,20 +1733,23 @@ int Checks(const chess::Board &board, const chess::Color &color, coefficients_t 
         const auto checks = attacks[pieceIndex + offset] & checkThreats[pieceIndex];
         const auto checkThreatsCount = chess::builtin::popcount(checks);
 
-        const auto unsafeChecksCount = chess::builtin::popcount(checks & oppositeSideAttacks);
-        const auto safeChecksCount = checkThreatsCount - unsafeChecksCount;
+        const auto safeChecksCount = chess::builtin::popcount(checks & safeSquares);
+        const auto unsafeChecksCount = checkThreatsCount - safeChecksCount;
 
         packedBonus += SafeCheckBonus.packed[pieceIndex] * safeChecksCount;
         IncrementCoefficients(coefficients, SafeCheckBonus.index + pieceIndex - SafeCheckBonus.start, color, safeChecksCount);
 
         packedBonus += UnsafeCheckBonus.packed[pieceIndex] * unsafeChecksCount;
         IncrementCoefficients(coefficients, UnsafeCheckBonus.index + pieceIndex - UnsafeCheckBonus.start, color, unsafeChecksCount);
+
+        kingDanger.Increase(color, KingDangerSafeCheck, safeChecksCount, pieceIndex);
+        kingDanger.Increase(color, KingDangerUnsafeCheck, unsafeChecksCount, pieceIndex);
     }
 
     return packedBonus;
 }
 
-int AdditionalPieceEvaluation(int pieceSquareIndex, int pieceIndex, int bucket, int oppositeSideBucket, int sameSideKingSquare, int oppositeSideKingSquare, const u64 opponentPawnAttacks, const std::array<u64, 12> &attacks, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, std::array<int, 2> &totalKingRingAttacks)
+int AdditionalPieceEvaluation(int pieceSquareIndex, int pieceIndex, int bucket, int oppositeSideBucket, int sameSideKingSquare, int oppositeSideKingSquare, const u64 opponentPawnAttacks, const std::array<u64, 12> &attacks, const chess::Board &board, const chess::Color &color, coefficients_t &coefficients, KingDanger &kingDanger)
 {
     switch (pieceIndex)
     {
@@ -1648,19 +1759,19 @@ int AdditionalPieceEvaluation(int pieceSquareIndex, int pieceIndex, int bucket, 
 
     case 1:
     case 7:
-        return KnightAdditionalEvaluation(pieceSquareIndex, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, totalKingRingAttacks);
+        return KnightAdditionalEvaluation(pieceSquareIndex, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, kingDanger);
 
     case 3:
     case 9:
-        return RookAdditionalEvaluation(pieceSquareIndex, bucket, oppositeSideBucket, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, totalKingRingAttacks);
+        return RookAdditionalEvaluation(pieceSquareIndex, bucket, oppositeSideBucket, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, kingDanger);
 
     case 2:
     case 8:
-        return BishopAdditionalEvaluation(pieceSquareIndex, pieceIndex, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, totalKingRingAttacks);
+        return BishopAdditionalEvaluation(pieceSquareIndex, pieceIndex, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, kingDanger);
 
     case 4:
     case 10:
-        return QueenAdditionalEvaluation(pieceSquareIndex, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, totalKingRingAttacks);
+        return QueenAdditionalEvaluation(pieceSquareIndex, opponentPawnAttacks, oppositeSideKingSquare, board, color, coefficients, kingDanger);
 
     default:
         return 0;
@@ -1741,7 +1852,7 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     const auto attacks = CalculateAttacks(board, doubleAttacksBySide);
     const auto attacksBySide = CalculateSideAttacks(attacks);
 
-    std::array<int, 2> totalKingRingAttacks = {0, 0};
+    KingDanger kingDanger;
 
     // White pieces PSQTs and additional eval, except king
     for (int pieceIndex = 0; pieceIndex < 5; ++pieceIndex)
@@ -1766,7 +1877,7 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
 
             ++pieceCount[pieceIndex];
 
-            packedScore += AdditionalPieceEvaluation(pieceSquareIndex, pieceIndex, whiteBucket, blackBucket, whiteKing, blackKing, blackPawnAttacks, attacks, board, chess::Color::WHITE, coefficients, totalKingRingAttacks);
+            packedScore += AdditionalPieceEvaluation(pieceSquareIndex, pieceIndex, whiteBucket, blackBucket, whiteKing, blackKing, blackPawnAttacks, attacks, board, chess::Color::WHITE, coefficients, kingDanger);
 
             if (pieceIndex == 0)
             {
@@ -1817,7 +1928,7 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
 
             ++pieceCount[pieceIndex];
 
-            packedScore -= AdditionalPieceEvaluation(pieceSquareIndex, pieceIndex, blackBucket, whiteBucket, blackKing, whiteKing, whitePawnAttacks, attacks, board, chess::Color::BLACK, coefficients, totalKingRingAttacks);
+            packedScore -= AdditionalPieceEvaluation(pieceSquareIndex, pieceIndex, blackBucket, whiteBucket, blackKing, whiteKing, whitePawnAttacks, attacks, board, chess::Color::BLACK, coefficients, kingDanger);
 
             if (pieceIndex == 6)
             {
@@ -1902,8 +2013,8 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     const auto whitePawnKingRingAttacks = chess::builtin::popcount(whitePawnAttacks & blackKingRing);
     const auto blackPawnKingRingAttacks = chess::builtin::popcount(blackPawnAttacks & whiteKingRing);
 
-    totalKingRingAttacks[static_cast<int>(chess::Color::WHITE)] += whitePawnKingRingAttacks;
-    totalKingRingAttacks[static_cast<int>(chess::Color::BLACK)] += blackPawnKingRingAttacks;
+    kingDanger.Increase(chess::Color::WHITE, KingDangerPawnRingAttack, whitePawnKingRingAttacks);
+    kingDanger.Increase(chess::Color::BLACK, KingDangerPawnRingAttack, blackPawnKingRingAttacks);
 
     packedScore += PawnKingRingAttacksBonus.packed * whitePawnKingRingAttacks;
     IncrementCoefficients(coefficients, PawnKingRingAttacksBonus.index, chess::Color::WHITE, whitePawnKingRingAttacks);
@@ -1911,18 +2022,9 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     packedScore -= PawnKingRingAttacksBonus.packed * blackPawnKingRingAttacks;
     IncrementCoefficients(coefficients, PawnKingRingAttacksBonus.index, chess::Color::BLACK, blackPawnKingRingAttacks);
 
-    // Total king ring attacks
-    const auto totalKingRingWhiteAttacks = std::min(13, totalKingRingAttacks[static_cast<int>(chess::Color::WHITE)]);
-    packedScore += TotalKingRingAttacksBonus.packed[totalKingRingWhiteAttacks];
-    IncrementCoefficients(coefficients, TotalKingRingAttacksBonus.index + totalKingRingWhiteAttacks - TotalKingRingAttacksBonus.start, chess::Color::WHITE);
-
-    const auto totalKingRingBlackAttacks = std::min(13, totalKingRingAttacks[static_cast<int>(chess::Color::BLACK)]);
-    packedScore -= TotalKingRingAttacksBonus.packed[totalKingRingBlackAttacks];
-    IncrementCoefficients(coefficients, TotalKingRingAttacksBonus.index + totalKingRingBlackAttacks - TotalKingRingAttacksBonus.start, chess::Color::BLACK);
-
     // Weak king ring squares
-    packedScore += WeakKingRingSquares(whiteKing, chess::Color::WHITE, coefficients, attacks, attacksBySide);
-    packedScore -= WeakKingRingSquares(blackKing, chess::Color::BLACK, coefficients, attacks, attacksBySide);
+    WeakKingRingSquares(whiteKing, chess::Color::WHITE, kingDanger, attacks, attacksBySide);
+    WeakKingRingSquares(blackKing, chess::Color::BLACK, kingDanger, attacks, attacksBySide);
 
     // Bishop pair bonus
     if (chess::builtin::popcount(whiteBishops) >= 2)
@@ -1966,12 +2068,22 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     packedScore -= Threats(board, chess::Color::BLACK, coefficients, attacks, attacksBySide);
 
     // Checks
-    packedScore += Checks(board, chess::Color::WHITE, coefficients, attacks, attacksBySide);
-    packedScore -= Checks(board, chess::Color::BLACK, coefficients, attacks, attacksBySide);
+    packedScore += Checks(board, chess::Color::WHITE, coefficients, kingDanger, attacks, attacksBySide, doubleAttacksBySide);
+    packedScore -= Checks(board, chess::Color::BLACK, coefficients, kingDanger, attacks, attacksBySide, doubleAttacksBySide);
 
     // The tuner's linear model (coefficients . initial parameters) must reproduce the engine's packed score exactly.
     // Catches get_initial_parameters() vs coefficient layout/value mismatches, and packed terms without coefficients
     assert(LinearPackedScoreMatches(coefficients, packedScore));
+
+    for (const auto &color : {chess::Color::WHITE, chess::Color::BLACK})
+    {
+        if (GetPieceSwappingEndianness(board, chess::PieceType::QUEEN, color) == 0)
+        {
+            kingDanger.Increase(color, KingDangerNoQueen, 1);
+        }
+    }
+
+    packedScore += kingDanger.Score();
 
     // Debugging eval
     // return EvalResult{
@@ -2038,7 +2150,9 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
                 {
                     return EvalResult{
                         std::move(coefficients),
-                        (double)0};
+                        (double)0,
+                        1,
+                        std::move(kingDanger.coefficients)};
                 }
 
                 // Rook vs a minor is a draw
@@ -2055,7 +2169,9 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
                 {
                     return EvalResult{
                         std::move(coefficients),
-                        (double)0};
+                        (double)0,
+                        1,
+                        std::move(kingDanger.coefficients)};
                 }
 
                 break;
@@ -2065,7 +2181,9 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
             {
                 return EvalResult{
                     std::move(coefficients),
-                    (double)0};
+                    (double)0,
+                    1,
+                    std::move(kingDanger.coefficients)};
             }
             }
         }
@@ -2082,7 +2200,9 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
                     {
                         return EvalResult{
                             std::move(coefficients),
-                            (double)0};
+                            (double)0,
+                            1,
+                            std::move(kingDanger.coefficients)};
                     }
 
                     // We can reduce the rest of positions, i.e. if the king hasn't reached the corner
@@ -2121,7 +2241,9 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
     // Always white's perspective
     return EvalResult{
         std::move(coefficients),
-        (double)eval};
+        (double)eval,
+        1,
+        std::move(kingDanger.coefficients)};
 }
 
 #endif // LYNX_H

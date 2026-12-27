@@ -625,3 +625,57 @@ public:
         ss << "\t" << start << ");\n\n";
     }
 };
+
+class TunableKingDanger
+{
+    // Either 1 value (mg), or n values (mg) indexed by piece type
+    std::vector<i32> _values;
+    i32 _start;
+
+public:
+    i32 index;
+    i32 tunableSize;
+
+    TunableKingDanger(const std::vector<i32> values, i32 start = 0)
+        : _values(values), _start(start), tunableSize(static_cast<i32>(values.size()) - start)
+    {
+    }
+
+    i32 value(i32 i = 0) const { return _values[i]; }
+    i32 coefficient_index(i32 i = 0) const { return index + i - _start; }
+
+    void add(parameters_t &parameters)
+    {
+        index = parameters.size();
+        for (size_t i = _start; i < _values.size(); ++i)
+        {
+            parameters.push_back({(double)_values[i], 0});
+        }
+    }
+
+    void to_csharp(const parameters_t &parameters, std::stringstream &ss, const std::string &name)
+    {
+        if (_values.size() == 1)
+        {
+            ss << "\tpublic const int " << name << " = " << std::round(parameters[index][0]) << ";\n\n";
+            return;
+        }
+
+        ss << "\tpublic static readonly int[] " << name << " =\n\t[\n";
+        for (i32 i = 0; i < static_cast<i32>(_values.size()); ++i)
+        {
+            ss << "\t\t" << (i < _start ? 0 : std::round(parameters[coefficient_index(i)][0]))
+               << (i + 1 < static_cast<i32>(_values.size()) ? ",\n" : "\n\t];\n\n");
+        }
+    }
+
+    void to_cpp(const parameters_t &parameters, std::stringstream &ss, const std::string &name)
+    {
+        ss << "TunableKingDanger " << name << "({";
+        for (i32 i = 0; i < static_cast<i32>(_values.size()); ++i)
+        {
+            ss << (i == 0 ? "" : ", ") << (i < _start ? 0 : std::round(parameters[coefficient_index(i)][0]));
+        }
+        ss << "}, " << _start << ");\n";
+    }
+};
