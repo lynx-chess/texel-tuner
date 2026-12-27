@@ -13,7 +13,7 @@ constexpr int32_t thread_count = 32;
 constexpr bool print_data_entries = false;
 constexpr bool print_eval = false;
 constexpr bool complete_step_output = true;
-constexpr int32_t print_step_interval = 10000;
+constexpr int32_t print_step_interval = 1000;
 constexpr size_t block_size = 4096;
 // 28 KB. Over 32 KB, reading from Windows fs from WSL can fail
 constexpr size_t read_buffer_size = 28 * 1024;
