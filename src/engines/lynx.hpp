@@ -31,6 +31,10 @@ const static size_t numKingDangerParameters = KingDangerPawnRingAttack.tunableSi
                                               KingDangerRookRingAttack.tunableSize +
                                               KingDangerQueenRingAttack.tunableSize +
                                               KingDangerWeakRingSquare.tunableSize +
+                                              KingDangerFlankAttack.tunableSize +
+                                              KingDangerFlankDoubleAttack.tunableSize +
+                                              KingDangerFlankDefense.tunableSize +
+                                              KingDangerFlankDoubleDefense.tunableSize +
                                               KingDangerNoQueen.tunableSize +
                                               KingDangerSafeCheck.tunableSize +
                                               KingDangerUnsafeCheck.tunableSize;
@@ -249,6 +253,10 @@ public:
         KingDangerRookRingAttack.add(result);
         KingDangerQueenRingAttack.add(result);
         KingDangerWeakRingSquare.add(result);
+        KingDangerFlankAttack.add(result);
+        KingDangerFlankDoubleAttack.add(result);
+        KingDangerFlankDefense.add(result);
+        KingDangerFlankDoubleDefense.add(result);
         KingDangerNoQueen.add(result);
         KingDangerSafeCheck.add(result);
         KingDangerUnsafeCheck.add(result);
@@ -572,6 +580,18 @@ public:
         name = NAME(KingDangerWeakRingSquare);
         KingDangerWeakRingSquare.to_csharp(parameters, ss, name);
 
+        name = NAME(KingDangerFlankAttack);
+        KingDangerFlankAttack.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerFlankDoubleAttack);
+        KingDangerFlankDoubleAttack.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerFlankDefense);
+        KingDangerFlankDefense.to_csharp(parameters, ss, name);
+
+        name = NAME(KingDangerFlankDoubleDefense);
+        KingDangerFlankDoubleDefense.to_csharp(parameters, ss, name);
+
         name = NAME(KingDangerNoQueen);
         KingDangerNoQueen.to_csharp(parameters, ss, name);
 
@@ -803,6 +823,18 @@ public:
 
         name = NAME(KingDangerWeakRingSquare);
         KingDangerWeakRingSquare.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerFlankAttack);
+        KingDangerFlankAttack.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerFlankDoubleAttack);
+        KingDangerFlankDoubleAttack.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerFlankDefense);
+        KingDangerFlankDefense.to_cpp(parameters, ss, name);
+
+        name = NAME(KingDangerFlankDoubleDefense);
+        KingDangerFlankDoubleDefense.to_cpp(parameters, ss, name);
 
         name = NAME(KingDangerNoQueen);
         KingDangerNoQueen.to_cpp(parameters, ss, name);
@@ -1380,6 +1412,19 @@ int DoubledPawns(coefficients_t &coefficients, const u64 whitePawns, const u64 b
     }
 
     return packedBonus;
+}
+
+/// The four files closer to the king (a-d, c-f or e-h), and the five ranks closer to its own side
+u64 KingFlank(int kingSquare, const chess::Color &color)
+{
+    const auto kingFile = kingSquare & 7;
+    const auto firstFile = kingFile <= 2 ? 0 : (kingFile <= 4 ? 2 : 4);
+    const auto ranks =
+        color == chess::Color::WHITE
+            ? 0xFFFFFFFFFF000000UL
+            : 0x000000FFFFFFFFFFUL;
+
+    return (0x0F0F0F0F0F0F0F0FUL << firstFile) & ranks;
 }
 
 std::array<u64, 12> CalculateAttacks(const chess::Board &board, std::array<u64, 2> &doubleAttacksBySide)
@@ -2048,6 +2093,15 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
 
     for (const auto &color : {chess::Color::WHITE, chess::Color::BLACK})
     {
+        const auto side = static_cast<int>(color);
+        const auto oppositeSide = static_cast<int>(~color);
+        const auto flank = KingFlank(color == chess::Color::WHITE ? blackKing : whiteKing, ~color);
+
+        kingDanger.Increase(color, KingDangerFlankAttack, chess::builtin::popcount(flank & attacksBySide[side]));
+        kingDanger.Increase(color, KingDangerFlankDoubleAttack, chess::builtin::popcount(flank & doubleAttacksBySide[side]));
+        kingDanger.Increase(color, KingDangerFlankDefense, chess::builtin::popcount(flank & attacksBySide[oppositeSide]));
+        kingDanger.Increase(color, KingDangerFlankDoubleDefense, chess::builtin::popcount(flank & doubleAttacksBySide[oppositeSide]));
+
         if (GetPieceSwappingEndianness(board, chess::PieceType::QUEEN, color) == 0)
         {
             kingDanger.Increase(color, KingDangerNoQueen, 1);
