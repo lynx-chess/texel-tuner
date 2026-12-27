@@ -153,13 +153,31 @@ static const array<WdlMarker, 4> markers
     WdlMarker{"0-1", 0}
 };
 
+// Markers have to be separate words: 1.0 isn't the result in scores such as 1.05 or 11.03
+static bool has_marker(const string& original_fen, const string& marker)
+{
+    const auto is_word = [&](const size_t pos)
+    {
+        return pos < original_fen.size() && (isalnum(original_fen[pos]) || original_fen[pos] == '.' || original_fen[pos] == '-' || original_fen[pos] == '/');
+    };
+
+    for (auto pos = original_fen.find(marker); pos != string::npos; pos = original_fen.find(marker, pos + 1))
+    {
+        if (!is_word(pos - 1) && !is_word(pos + marker.size()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static tune_t get_fen_wdl(const string& original_fen, const bool original_white_to_move, const bool side_to_move_wdl)
 {
     tune_t wdl;
     bool marker_found = false;
     for (auto& marker : markers)
     {
-        if (original_fen.find(marker.marker) != std::string::npos)
+        if (has_marker(original_fen, marker.marker))
         {
             if (marker_found)
             {
@@ -661,6 +679,11 @@ string cleanup_fen(const string& initial_fen)
             pos = i;
             break;
         }
+    }
+    if (space_count < 4)
+    {
+        cout << "Invalid FEN on line " << initial_fen << endl;
+        throw std::runtime_error("Invalid FEN");
     }
     const auto clean_fen = initial_fen.substr(0, pos);
     return clean_fen;

@@ -499,7 +499,7 @@ static void print_psqts_csharp(const parameters_t &parameters, const std::array<
                         pawnSum += parameters[friendEnemyIndexOffset + 48 * bucket + square][phase];
                     }
 
-                    auto average = (pawnSum / 48.0);
+                    auto average = std::round(pawnSum / 48.0); // Not rounding it here would round the engine's values twice
                     auto pieceIndex = phase * 6;
 
                     psqtPieceValues[friendEnemy][phase][bucket][pieceIndex] = average;
@@ -528,7 +528,7 @@ static void print_psqts_csharp(const parameters_t &parameters, const std::array<
                             [phase];
                     }
 
-                    auto average = (sum / 64.0);
+                    auto average = std::round(sum / 64.0);
                     auto pieceIndex = piece + phase * 6;
 
                     // ss << std::endl
@@ -721,7 +721,7 @@ static void print_psqts_cpp(const parameters_t &parameters, const std::array<std
                         pawnSum += parameters[friendEnemyIndexOffset + 48 * bucket + square][phase];
                     }
 
-                    auto average = (pawnSum / 48.0);
+                    auto average = std::round(pawnSum / 48.0); // Not rounding it here would round the engine's values twice
                     auto pieceIndex = phase * 6;
 
                     psqtPieceValues[friendEnemy][phase][bucket][pieceIndex] = average;
@@ -750,7 +750,7 @@ static void print_psqts_cpp(const parameters_t &parameters, const std::array<std
                             [phase];
                     }
 
-                    auto average = (sum / 64.0);
+                    auto average = std::round(sum / 64.0);
                     auto pieceIndex = piece + phase * 6;
 
                     psqtPieceValues[friendEnemy][phase][bucket][pieceIndex] = average;
