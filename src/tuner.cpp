@@ -1060,6 +1060,12 @@ void Tuner::run(const std::vector<DataSource>& sources)
     }
 
     vector<EntryBlock> blocks;
+
+    // Debug entry
+    //auto& debug_block = blocks.emplace_back();
+    //parse_fen(false, parameters, debug_block, "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQK1NR w KQkq - 0 1; 1.0");
+    //cout << "Debug entry eval: " << linear_eval(debug_block.entries.back(), debug_block.indices.data(), parameters) << endl;
+
     for (const auto& source : sources)
     {
         load_fens(thread_pool, source, parameters, start, blocks);
