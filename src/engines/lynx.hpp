@@ -866,14 +866,11 @@ static inline parameters_t initialParameters = Lynx::get_initial_parameters();
 inline bool LinearPackedScoreMatches(const std::vector<std::int16_t> &coefficients, int32_t packedScore)
 {
     tune_t mg = 0, eg = 0;
-    for (size_t i = 0; i < coefficients.size(); ++i)
+    for_each_coefficient(coefficients, [&](const size_t index, const int16_t coefficient)
     {
-        if (coefficients[i] != 0)
-        {
-            mg += coefficients[i] * initialParameters[i][0];
-            eg += coefficients[i] * initialParameters[i][1];
-        }
-    }
+        mg += coefficient * initialParameters[index][0];
+        eg += coefficient * initialParameters[index][1];
+    });
 
     // All the initial parameters are integers, so the sums are exact
     if (mg == UnpackMG(packedScore) && eg == UnpackEG(packedScore))
