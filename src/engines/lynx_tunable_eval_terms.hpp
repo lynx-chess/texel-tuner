@@ -7057,16 +7057,16 @@ TunableArrayBucketed SemiOpenFileRookEnemyBonus(
 	}},
 	0);
 
-TunableKingDanger KingDangerPawnRingAttack({50}, 0);
-TunableKingDanger KingDangerKnightRingAttack({55}, 0);
-TunableKingDanger KingDangerBishopRingAttack({37}, 0);
-TunableKingDanger KingDangerRookRingAttack({34}, 0);
-TunableKingDanger KingDangerQueenRingAttack({26}, 0);
-TunableKingDanger KingDangerWeakRingSquare({26}, 0);
-TunableKingDanger KingDangerFlankAttack({12}, 0);
-TunableKingDanger KingDangerFlankDoubleAttack({13}, 0);
-TunableKingDanger KingDangerFlankDefense({-6}, 0);
-TunableKingDanger KingDangerFlankDoubleDefense({-7}, 0);
-TunableKingDanger KingDangerNoQueen({-96}, 0);
-TunableKingDanger KingDangerSafeCheck({0, 50, 66, 87, 56}, 1);
-TunableKingDanger KingDangerUnsafeCheck({0, 17, 29, 51, 15}, 1);
+TunableKingDanger KingDangerPawnRingAttack({50}, {50}, 0);
+TunableKingDanger KingDangerKnightRingAttack({55}, {55}, 0);
+TunableKingDanger KingDangerBishopRingAttack({37}, {37}, 0);
+TunableKingDanger KingDangerRookRingAttack({34}, {34}, 0);
+TunableKingDanger KingDangerQueenRingAttack({26}, {26}, 0);
+TunableKingDanger KingDangerWeakRingSquare({26}, {26}, 0);
+TunableKingDanger KingDangerFlankAttack({12}, {12}, 0);
+TunableKingDanger KingDangerFlankDoubleAttack({13}, {13}, 0);
+TunableKingDanger KingDangerFlankDefense({-6}, {-6}, 0);
+TunableKingDanger KingDangerFlankDoubleDefense({-7}, {-7}, 0);
+TunableKingDanger KingDangerNoQueen({-96}, {-96}, 0);
+TunableKingDanger KingDangerSafeCheck({0, 50, 66, 87, 56}, {0, 50, 66, 87, 56}, 1);
+TunableKingDanger KingDangerUnsafeCheck({0, 17, 29, 51, 15}, {0, 17, 29, 51, 15}, 1);

@@ -122,7 +122,8 @@ public:
     // constexpr static bool includes_additional_score = true;
     constexpr static bool supports_external_chess_eval = true;
 
-    // King danger: activation(danger of the black king) - activation(danger of the white king), only in the midgame.
+    // King danger: activation(danger of the black king) - activation(danger of the white king).
+    // The midgame and the endgame have separate dangers, with the mg and eg values of the same weights.
     // Quadratic when there's danger, linear when it's negative.
     // Same function as KingDangerActivation in the engine, without its cap, which regular positions don't reach
     static int32_t king_danger_index() { return static_cast<int32_t>(numParameters - numKingDangerParameters); }
@@ -895,14 +896,14 @@ void IncrementCoefficients(coefficients_t &coefficients, int index, const chess:
 
 struct KingDanger
 {
-    std::array<int, 2> danger{};
+    std::array<int, 2> packedDanger{};
     std::array<coefficients_t, 2> coefficients{coefficients_t(numKingDangerParameters), coefficients_t(numKingDangerParameters)};
 
     void Increase(const chess::Color &attackingSide, const TunableKingDanger &weight, int count, int weightIndex = 0)
     {
         const auto side = static_cast<int>(attackingSide);
 
-        danger[side] += weight.value(weightIndex) * count;
+        packedDanger[side] += weight.packed[weightIndex] * count;
         coefficients[side][weight.coefficient_index(weightIndex) - Lynx::king_danger_index()] += count;
     }
 
@@ -913,7 +914,12 @@ struct KingDanger
         return (danger * (128 + std::max(danger, 0))) >> 10;
     }
 
-    int Score() const { return AdjustKingDanger(danger[0]) - AdjustKingDanger(danger[1]); }
+    static int AdjustPackedKingDanger(int packedDanger)
+    {
+        return S(AdjustKingDanger(UnpackMG(packedDanger)), AdjustKingDanger(UnpackEG(packedDanger)));
+    }
+
+    int PackedScore() const { return AdjustPackedKingDanger(packedDanger[0]) - AdjustPackedKingDanger(packedDanger[1]); }
 };
 
 chess::U64 GetPieceSwappingEndianness(const chess::Board &board, const chess::PieceType &piece, const chess::Color &color)
@@ -2105,7 +2111,7 @@ EvalResult Lynx::get_external_eval_result(const chess::Board &board)
         }
     }
 
-    packedScore += kingDanger.Score();
+    packedScore += kingDanger.PackedScore();
 
     // Debugging eval
     // return EvalResult{

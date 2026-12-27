@@ -628,54 +628,81 @@ public:
 
 class TunableKingDanger
 {
-    // Either 1 value (mg), or n values (mg) indexed by piece type
-    std::vector<i32> _values;
+    // Either 1 value (mg, eg), or n values (mg, eg) indexed by piece type
+    std::vector<i32> _mg;
+    std::vector<i32> _eg;
     i32 _start;
 
 public:
+    std::vector<i32> packed;
     i32 index;
     i32 tunableSize;
 
-    TunableKingDanger(const std::vector<i32> values, i32 start = 0)
-        : _values(values), _start(start), tunableSize(static_cast<i32>(values.size()) - start)
+    TunableKingDanger(const std::vector<i32> mg, const std::vector<i32> eg, i32 start)
+        : _mg(mg), _eg(eg), _start(start), tunableSize(static_cast<i32>(mg.size()) - start)
     {
+        if (mg.size() != eg.size())
+        {
+            throw std::invalid_argument("mg and eg size mismatch");
+        }
+
+        for (size_t i = 0; i < mg.size(); ++i)
+        {
+            packed.push_back(S(mg[i], eg[i]));
+        }
     }
 
-    i32 value(i32 i = 0) const { return _values[i]; }
     i32 coefficient_index(i32 i = 0) const { return index + i - _start; }
 
     void add(parameters_t &parameters)
     {
         index = parameters.size();
-        for (size_t i = _start; i < _values.size(); ++i)
+        for (size_t i = _start; i < _mg.size(); ++i)
         {
-            parameters.push_back({(double)_values[i], 0});
+            parameters.push_back({(double)_mg[i], (double)_eg[i]});
         }
     }
 
     void to_csharp(const parameters_t &parameters, std::stringstream &ss, const std::string &name)
     {
-        if (_values.size() == 1)
+        if (_mg.size() == 1)
         {
-            ss << "\tpublic const int " << name << " = " << std::round(parameters[index][0]) << ";\n\n";
+            const auto mg = rounded_value(parameters, 0, 0);
+            const auto eg = rounded_value(parameters, 0, 1);
+
+            ss << "\t/// <summary>\n"
+               << "\t/// <see cref=\"Utils.Pack(" << mg << ", " << eg << ")\"/>\n"
+               << "\t/// </summary>\n"
+               << "\tpublic const int " << name << " = " << S(mg, eg) << ";\n\n";
             return;
         }
 
         ss << "\tpublic static readonly int[] " << name << " =\n\t[\n";
-        for (i32 i = 0; i < static_cast<i32>(_values.size()); ++i)
+        for (i32 i = 0; i < static_cast<i32>(_mg.size()); ++i)
         {
-            ss << "\t\t" << (i < _start ? 0 : std::round(parameters[coefficient_index(i)][0]))
-               << (i + 1 < static_cast<i32>(_values.size()) ? ",\n" : "\n\t];\n\n");
+            ss << "\t\tPack(" << rounded_value(parameters, i, 0) << ", " << rounded_value(parameters, i, 1) << ")"
+               << (i + 1 < static_cast<i32>(_mg.size()) ? ",\n" : "\n\t];\n\n");
         }
     }
 
     void to_cpp(const parameters_t &parameters, std::stringstream &ss, const std::string &name)
     {
-        ss << "TunableKingDanger " << name << "({";
-        for (i32 i = 0; i < static_cast<i32>(_values.size()); ++i)
+        ss << "TunableKingDanger " << name << "(";
+        for (i32 phase = 0; phase < 2; ++phase)
         {
-            ss << (i == 0 ? "" : ", ") << (i < _start ? 0 : std::round(parameters[coefficient_index(i)][0]));
+            ss << "{";
+            for (i32 i = 0; i < static_cast<i32>(_mg.size()); ++i)
+            {
+                ss << (i == 0 ? "" : ", ") << rounded_value(parameters, i, phase);
+            }
+            ss << "}, ";
         }
-        ss << "}, " << _start << ");\n";
+        ss << _start << ");\n";
+    }
+
+private:
+    i32 rounded_value(const parameters_t &parameters, i32 i, i32 phase) const
+    {
+        return i < _start ? 0 : static_cast<i32>(std::round(parameters[coefficient_index(i)][phase]));
     }
 };
