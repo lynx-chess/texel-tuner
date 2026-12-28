@@ -7,9 +7,11 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -941,7 +943,8 @@ static tune_t find_optimal_k(ThreadPool& thread_pool, const vector<EntryBlock>& 
     return K;
 }
 
-static void eval_and_update_gradient(parameters_t& gradient, const Entry& entry, const parameter_index_t* indices, const parameters_t& params, tune_t K) {
+// Returns the error of the entry
+static tune_t eval_and_update_gradient(parameters_t& gradient, const Entry& entry, const parameter_index_t* indices, const parameters_t& params, tune_t K) {
 
     // First pass: compute linear eval
     array<tune_t, 2> king_danger;
@@ -949,7 +952,8 @@ static void eval_and_update_gradient(parameters_t& gradient, const Entry& entry,
 
     // Sigmoid + derivative
     const tune_t sig = sigmoid(K, score);
-    const tune_t res = (entry.wdl - sig) * sig * (1 - sig);
+    const tune_t diff = entry.wdl - sig;
+    const tune_t res = diff * sig * (1 - sig);
 
     // Second pass: accumulate gradient (indices still in L1)
     const auto* black_indices = indices + entry.white_count;
@@ -994,31 +998,39 @@ static void eval_and_update_gradient(parameters_t& gradient, const Entry& entry,
         gradient[*index] -= res;
     }
 #endif
+
+    return diff * diff;
 }
 
-static void compute_gradient(ThreadPool& thread_pool, parameters_t& gradient, array<parameters_t, thread_count>& thread_gradients, const vector<EntryBlock>& blocks, const parameters_t& params, tune_t K)
+// Each thread calls action(thread sums, entry, indices) for its share of the entries. Then, the sums of all the threads are added to sums.
+// Returns the total of what action returns
+template<typename Action>
+static tune_t accumulate_entries(ThreadPool& thread_pool, parameters_t& sums, array<parameters_t, thread_count>& thread_sums, const vector<EntryBlock>& blocks, const Action& action)
 {
+    array<tune_t, thread_count> thread_totals{};
     for(int thread_id = 0; thread_id < thread_count; thread_id++)
     {
-        thread_pool.enqueue([thread_id, &thread_gradients, &blocks, &params, K]()
+        thread_pool.enqueue([thread_id, &thread_totals, &thread_sums, &blocks, &action]()
         {
             const auto start = static_cast<size_t>(thread_id) * blocks.size() / thread_count;
             const auto end = static_cast<size_t>(thread_id + 1) * blocks.size() / thread_count;
-            auto& local_gradient = thread_gradients[thread_id];
+            auto& local_sums = thread_sums[thread_id];
 #if TAPERED
-            std::fill(local_gradient.begin(), local_gradient.end(), pair_t{});
+            std::fill(local_sums.begin(), local_sums.end(), pair_t{});
 #else
-            std::fill(local_gradient.begin(), local_gradient.end(), static_cast<tune_t>(0));
+            std::fill(local_sums.begin(), local_sums.end(), static_cast<tune_t>(0));
 #endif
+            tune_t total = 0;
             for (size_t i = start; i < end; i++)
             {
                 const auto* indices = blocks[i].indices.data();
                 for (const auto& entry : blocks[i].entries)
                 {
-                    eval_and_update_gradient(local_gradient, entry, indices, params, K);
+                    total += action(local_sums, entry, indices);
                     indices += get_index_count(entry);
                 }
             }
+            thread_totals[thread_id] = total;
         });
     }
 
@@ -1026,16 +1038,27 @@ static void compute_gradient(ThreadPool& thread_pool, parameters_t& gradient, ar
 
     for (int thread_id = 0; thread_id < thread_count; thread_id++)
     {
-        for(auto parameter_index = 0; parameter_index < params.size(); parameter_index++)
+        for(size_t parameter_index = 0; parameter_index < sums.size(); parameter_index++)
         {
 #if TAPERED
-            gradient[parameter_index][static_cast<int32_t>(PhaseStages::Midgame)] += thread_gradients[thread_id][parameter_index][static_cast<int32_t>(PhaseStages::Midgame)];
-            gradient[parameter_index][static_cast<int32_t>(PhaseStages::Endgame)] += thread_gradients[thread_id][parameter_index][static_cast<int32_t>(PhaseStages::Endgame)];
+            sums[parameter_index][static_cast<int32_t>(PhaseStages::Midgame)] += thread_sums[thread_id][parameter_index][static_cast<int32_t>(PhaseStages::Midgame)];
+            sums[parameter_index][static_cast<int32_t>(PhaseStages::Endgame)] += thread_sums[thread_id][parameter_index][static_cast<int32_t>(PhaseStages::Endgame)];
 #else
-            gradient[parameter_index] += thread_gradients[thread_id][parameter_index];
+            sums[parameter_index] += thread_sums[thread_id][parameter_index];
 #endif
         }
     }
+
+    return std::accumulate(thread_totals.begin(), thread_totals.end(), static_cast<tune_t>(0));
+}
+
+// Returns the sum of the errors
+static tune_t compute_gradient(ThreadPool& thread_pool, parameters_t& gradient, array<parameters_t, thread_count>& thread_gradients, const vector<EntryBlock>& blocks, const parameters_t& params, tune_t K)
+{
+    return accumulate_entries(thread_pool, gradient, thread_gradients, blocks, [&params, K](parameters_t& local_gradient, const Entry& entry, const parameter_index_t* indices)
+    {
+        return eval_and_update_gradient(local_gradient, entry, indices, params, K);
+    });
 }
 
 // Optional per-engine quantization clamp. An engine that stores eval terms in a
@@ -1058,6 +1081,240 @@ template <class T> constexpr tune_t quantized_hi()
     if constexpr (requires { T::quantized_max; }) return static_cast<tune_t>(T::quantized_max);
     else return std::numeric_limits<tune_t>::infinity();
 }
+
+#if TAPERED
+static tune_t dot(const parameters_t& a, const parameters_t& b)
+{
+    tune_t sum = 0;
+    for (size_t i = 0; i < a.size(); i++)
+    {
+        sum += a[i][0] * b[i][0] + a[i][1] * b[i][1];
+    }
+    return sum;
+}
+
+static void add_scaled(parameters_t& a, const parameters_t& b, const tune_t scale)
+{
+    for (size_t i = 0; i < a.size(); i++)
+    {
+        a[i][0] += b[i][0] * scale;
+        a[i][1] += b[i][1] * scale;
+    }
+}
+
+// Penalty for the values that differ from what the rest of their table suggests: the sum of the averages of their row and column,
+// or the previous value in a list. Adds its derivative to the gradient
+static tune_t add_shrinkage(const vector<ParameterTable>& tables, const parameters_t& parameters, parameters_t& gradient, const tune_t strength)
+{
+    tune_t penalty = 0;
+    for (const auto& table : tables)
+    {
+        const auto cell_count = table.rows * table.columns;
+        for (int stage = 0; stage < 2; stage++)
+        {
+            if (table.rows == 1)
+            {
+                for (int i = table.start + 1; i < table.start + cell_count; i++)
+                {
+                    const auto deviation = parameters[i][stage] - parameters[i - 1][stage];
+                    penalty += strength / 2 * deviation * deviation;
+                    gradient[i][stage] += strength * deviation;
+                    gradient[i - 1][stage] -= strength * deviation;
+                }
+                continue;
+            }
+
+            vector<tune_t> row_averages(table.rows);
+            vector<tune_t> column_averages(table.columns);
+            tune_t average = 0;
+            for (int i = 0; i < cell_count; i++)
+            {
+                const auto value = parameters[table.start + i][stage];
+                row_averages[i / table.columns] += value / table.columns;
+                column_averages[i % table.columns] += value / table.rows;
+                average += value / cell_count;
+            }
+
+            for (int i = 0; i < cell_count; i++)
+            {
+                const auto expected = row_averages[i / table.columns] + column_averages[i % table.columns] - average;
+                const auto deviation = parameters[table.start + i][stage] - expected;
+                penalty += strength / 2 * deviation * deviation;
+                gradient[table.start + i][stage] += strength * deviation;
+            }
+        }
+    }
+    return penalty;
+}
+
+// Minimizes half of the average error, plus the shrinkage. Each iteration estimates the curvature from the previous steps,
+// so it needs far fewer passes over the data than Adam. Only the first tuned_parameter_count parameters change
+static void run_lbfgs(ThreadPool& thread_pool, const vector<EntryBlock>& blocks, parameters_t& parameters, const int32_t tuned_parameter_count, const tune_t K, const high_resolution_clock::time_point start)
+{
+    constexpr size_t history_size = 20;
+    constexpr int32_t print_interval = 50;
+    constexpr tune_t min_improvement = 1e-6; // Of the error, between prints
+
+    array<parameters_t, thread_count> thread_sums;
+    thread_sums.fill(parameters_t(parameters.size()));
+
+    // The noise of a value depends on the error of the positions. The more noise compared to what it's expected to deviate, the stronger the pull
+    constexpr tune_t average_error = 0.07;
+    constexpr tune_t deviation = TuneEval::expected_deviation;
+    const auto entry_count = get_entry_count(blocks);
+    const auto shrinkage = deviation > 0 ? average_error / (deviation * deviation * entry_count) : 0;
+    const auto tables = TuneEval::get_related_values();
+
+    const auto evaluate = [&](const parameters_t& values, parameters_t& gradient)
+    {
+        parameters_t sums(values.size(), pair_t{});
+        const auto error = compute_gradient(thread_pool, sums, thread_sums, blocks, values, K) / entry_count;
+        gradient.assign(values.size(), pair_t{});
+        add_scaled(gradient, sums, -K / 400 / entry_count);
+        const auto penalty = add_shrinkage(tables, values, gradient, shrinkage);
+        std::fill(gradient.begin() + tuned_parameter_count, gradient.end(), pair_t{});
+        return error / 2 + penalty;
+    };
+
+    // Rough curvature of each parameter, depending on how much it's used: without it, the common ones would hold back the rest
+    parameters_t curvature(parameters.size(), pair_t{});
+    accumulate_entries(thread_pool, curvature, thread_sums, blocks, [&parameters](parameters_t& local_curvature, const Entry& entry, const parameter_index_t* indices)
+    {
+        constexpr tune_t average_slope = 0.2; // sigmoid * (1 - sigmoid)
+        const auto midgame = average_slope * entry.phase / 24;
+        const auto endgame = average_slope * entry.endgame_scale * (24 - entry.phase) / 24;
+        for (int i = 0; i < entry.white_count + entry.black_count; i++)
+        {
+            local_curvature[indices[i]][0] += midgame * midgame;
+            local_curvature[indices[i]][1] += endgame * endgame;
+        }
+
+        const auto* king_danger_indices = indices + entry.white_count + entry.black_count;
+        array<tune_t, 2> king_danger;
+        king_danger_eval(entry, king_danger_indices, parameters, king_danger);
+        for (size_t side = 0; side < king_danger.size(); side++)
+        {
+            const auto slope = midgame * king_danger_derivative<TuneEval>(king_danger[side]);
+            for (uint8_t i = 0; i < entry.king_danger_count[side]; i++)
+            {
+                const auto change = slope * unpack_count(king_danger_indices[i]);
+                local_curvature[king_danger_index<TuneEval>() + unpack_index(king_danger_indices[i])][0] += change * change;
+            }
+            king_danger_indices += entry.king_danger_count[side];
+        }
+        return 0;
+    });
+    const auto curvature_scale = K / 400 * K / 400 / entry_count;
+    for (auto& pair : curvature)
+    {
+        pair = { (pair[0] + 0.1) * curvature_scale, (pair[1] + 0.1) * curvature_scale }; // The constant is for the ones that are never used
+    }
+    for (const auto& table : tables)
+    {
+        for (int i = table.start; i < table.start + table.rows * table.columns; i++)
+        {
+            curvature[i][0] += shrinkage;
+            curvature[i][1] += shrinkage;
+        }
+    }
+
+    struct Step
+    {
+        parameters_t parameter_change;
+        parameters_t gradient_change;
+        tune_t product;
+    };
+    deque<Step> history;
+
+    parameters_t gradient;
+    auto objective = evaluate(parameters, gradient);
+    auto last_printed = objective;
+    for (int32_t iteration = 1; iteration <= TuneEval::lbfgs_max_iterations; iteration++)
+    {
+        // Direction = inverse of the estimated curvature * gradient
+        auto direction = gradient;
+        vector<tune_t> factors(history.size());
+        for (size_t i = history.size(); i-- > 0;)
+        {
+            factors[i] = dot(history[i].parameter_change, direction) / history[i].product;
+            add_scaled(direction, history[i].gradient_change, -factors[i]);
+        }
+
+        const auto divide_by_curvature = [&](parameters_t& values)
+        {
+            for (size_t i = 0; i < values.size(); i++)
+            {
+                values[i][0] /= curvature[i][0];
+                values[i][1] /= curvature[i][1];
+            }
+        };
+        divide_by_curvature(direction);
+        if (!history.empty())
+        {
+            auto scaled_change = history.back().gradient_change;
+            divide_by_curvature(scaled_change);
+            const auto scale = history.back().product / dot(history.back().gradient_change, scaled_change);
+            add_scaled(direction, direction, scale - 1);
+        }
+
+        for (size_t i = 0; i < history.size(); i++)
+        {
+            const auto factor = dot(history[i].gradient_change, direction) / history[i].product;
+            add_scaled(direction, history[i].parameter_change, factors[i] - factor);
+        }
+
+        // A full step almost always works. If it doesn't, try shorter ones
+        const auto slope = dot(gradient, direction);
+        parameters_t next_parameters;
+        parameters_t next_gradient;
+        tune_t next_objective;
+        for (tune_t step = history.empty() ? 0.1 : 1; step > 1e-4; step /= 2)
+        {
+            next_parameters = parameters;
+            add_scaled(next_parameters, direction, -step);
+            next_objective = evaluate(next_parameters, next_gradient);
+            if (next_objective < objective - 1e-4 * step * slope)
+            {
+                break;
+            }
+        }
+        if (!(next_objective < objective))
+        {
+            break;
+        }
+
+        Step last_step{ next_parameters, next_gradient, 0 };
+        add_scaled(last_step.parameter_change, parameters, -1);
+        add_scaled(last_step.gradient_change, gradient, -1);
+        last_step.product = dot(last_step.parameter_change, last_step.gradient_change);
+        if (last_step.product > 0)
+        {
+            history.push_back(std::move(last_step));
+            if (history.size() > history_size)
+            {
+                history.pop_front();
+            }
+        }
+
+        parameters = std::move(next_parameters);
+        gradient = std::move(next_gradient);
+        objective = next_objective;
+
+        if (iteration % print_interval == 0)
+        {
+            print_elapsed(start);
+            cout << "Iteration " << iteration << ", error " << get_average_error(thread_pool, blocks, parameters, K) << ", with shrinkage " << 2 * objective << endl;
+            if (2 * (last_printed - objective) < min_improvement)
+            {
+                break;
+            }
+            last_printed = objective;
+        }
+    }
+
+    cout << "Final error " << get_average_error(thread_pool, blocks, parameters, K) << endl;
+}
+#endif
 
 void Tuner::run(const std::vector<DataSource>& sources)
 {
@@ -1133,6 +1390,25 @@ void Tuner::run(const std::vector<DataSource>& sources)
 
     const auto avg_error = get_average_error(thread_pool, blocks, parameters, K);
     cout << "Initial error = " << avg_error << endl;
+
+#if TAPERED
+    if constexpr (TuneEval::lbfgs_max_iterations > 0)
+    {
+        const auto parameter_count = static_cast<int32_t>(parameters.size());
+        const auto linear_count = linear_parameter_count<TuneEval>(parameter_count);
+        if (TuneEval::retune_from_zero && linear_count < parameter_count)
+        {
+            // While the rest are 0 the king danger weights make up for them, and they can get stuck there
+            cout << "Tuning everything except king danger..." << endl;
+            run_lbfgs(thread_pool, blocks, parameters, linear_count, K, start);
+            cout << "Tuning everything..." << endl;
+        }
+        run_lbfgs(thread_pool, blocks, parameters, parameter_count, K, start);
+        TuneEval::print_parameters(parameters, false, true);
+        thread_pool.stop();
+        return;
+    }
+#endif
 
     const auto entry_count = get_entry_count(blocks);
     const auto loop_start = high_resolution_clock::now();

@@ -17,6 +17,15 @@ using parameters_t = std::vector<tune_t>;
 
 using coefficients_t = std::vector<int16_t>;
 
+// Consecutive parameters that make up a table, for instance king buckets x squares.
+// One with a single row is a list where the order matters, for instance the mobility of a piece
+struct ParameterTable
+{
+    int32_t start;
+    int32_t rows;
+    int32_t columns;
+};
+
 struct EvalResult
 {
     coefficients_t coefficients;

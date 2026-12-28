@@ -118,6 +118,14 @@ public:
     constexpr static bool adam_bias_correction = false;
     constexpr static int32_t king_danger_start_epoch = 0;
 
+    // L-BFGS stops when it converges, usually after 300-500 iterations. 0 = Adam, with the settings above
+    constexpr static int32_t lbfgs_max_iterations = 1000;
+
+    // With L-BFGS, the values of get_related_values() are pulled towards what the rest of their table suggests,
+    // since many of them don't appear in enough positions to be fitted on their own.
+    // It's how much they are expected to differ from that: the lower, the stronger the pull. 0 = disabled
+    constexpr static tune_t expected_deviation = 15;
+
     constexpr static bool includes_additional_score = false;
     // constexpr static bool includes_additional_score = true;
     constexpr static bool supports_external_chess_eval = true;
@@ -128,6 +136,30 @@ public:
     static int32_t king_danger_index() { return static_cast<int32_t>(numParameters - numKingDangerParameters); }
     static tune_t king_danger_activation(tune_t danger) { return danger * (128 + std::max<tune_t>(danger, 0)) / 1024; }
     static tune_t king_danger_derivative(tune_t danger) { return (128 + (2 * std::max<tune_t>(danger, 0))) / 1024; }
+
+    // Tables with a row per king bucket, and lists that depend on a number of squares
+    static std::vector<ParameterTable> get_related_values()
+    {
+        std::vector<ParameterTable> tables;
+        for (int friendEnemy = 0; friendEnemy < 2; ++friendEnemy)
+        {
+            for (int piece = 0; piece < 6; ++piece)
+            {
+                tables.push_back({PSQTIndex(friendEnemy, piece, 0, piece == 0 ? 8 : 0), PSQTBucketCount, piece == 0 ? 48 : 64});
+            }
+        }
+        for (auto *term : {&OpenFileKingPenalty, &SemiOpenFileKingPenalty,
+                           &PassedPawnBonus, &PassedPawnEnemyBonus, &PassedPawnNoEnemiesAheadBonus, &PassedPawnNoEnemiesAheadEnemyBonus,
+                           &OpenFileRookBonus, &SemiOpenFileRookBonus, &OpenFileRookEnemyBonus, &SemiOpenFileRookEnemyBonus})
+        {
+            tables.push_back({term->index(0, 0), PSQTBucketCount, term->bucketTunableSize});
+        }
+        for (auto *term : {&KnightMobilityBonus, &BishopMobilityBonus, &RookMobilityBonus, &QueenMobilityBonus, &KingMobilityBonus, &VirtualKingMobilityBonus})
+        {
+            tables.push_back({term->index, 1, term->tunableSize});
+        }
+        return tables;
+    }
 
     static parameters_t get_initial_parameters()
     {
