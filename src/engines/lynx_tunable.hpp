@@ -141,8 +141,8 @@ public:
     i32 end;
 
     TunableArray(chess::PieceType piece, const std::vector<i32> mg, const std::vector<i32> eg)
+        : TunableArray(piece, mg, eg, 0, 0)
     {
-        TunableArray(piece, mg, eg, 0, 0);
     }
 
     TunableArray(chess::PieceType piece, const std::vector<i32> mg, const std::vector<i32> eg, i32 start, i32 end)
@@ -181,7 +181,7 @@ public:
     /// Extracts first not-zero value
     pair_t extract_offset(const parameters_t &parameters)
     {
-        pair_t packed;
+        pair_t packed{};
 
         for (int phase = 0; phase <= 1; ++phase)
         {
@@ -192,7 +192,7 @@ public:
                 if (i != 0 &&
                     parameters[index + i][phase] != 0.0)
                 {
-                    min = parameters[index + i][phase];
+                    min = std::round(parameters[index + i][phase]);
                     packed[phase] = min;
 
                     break;

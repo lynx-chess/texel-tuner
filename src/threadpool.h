@@ -9,6 +9,7 @@
 
 class ThreadPool {
 public:
+    ~ThreadPool() { stop(); }
     void start(uint32_t thread_count);
     uint32_t thread_count() const;
     void enqueue(const std::function<void()>& job);
