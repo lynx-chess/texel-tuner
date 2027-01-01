@@ -59,8 +59,6 @@ template <class T> tune_t king_danger_derivative(const tune_t danger)
     else return 0;
 }
 
-// Optional: material values to start from with retune_from_zero, instead of 0.
-// Without them the king danger weights make up for the value of the queen in the first epochs, and can get stuck there
 template <class T> void set_initial_material(parameters_t& parameters)
 {
     if constexpr (requires { T::set_initial_material(parameters); }) T::set_initial_material(parameters);
