@@ -24,9 +24,9 @@ using namespace Tuner;
 static_assert(false, "Tuner requires TAPERED to be defined")
 #endif
 
-// Optional: non-linear king danger, for engines whose eval includes in the midgame score
+// Optional: non-linear king danger, for engines whose eval includes in both the midgame and the endgame scores
 //   AdjustKingDanger(black king danger) - AdjustKingDanger(white king danger),
-//   each danger being a linear combination of parameters.
+//   each danger being a linear combination of parameters: their midgame values for the midgame score, their endgame ones for the endgame score.
 // Requirements: populate EvalResult::king_danger_coefficients and define:
 // - king_danger_index(): index of the first king danger parameter. They're the last ones and have no linear coefficients
 // - king_danger_activation(danger) and its derivative, king_danger_derivative(danger)
@@ -71,6 +71,9 @@ struct WdlMarker
 };
 
 using parameter_index_t = uint16_t;
+
+// Attacking side: (White, Black) x phase: (midgame, endgame)
+using king_danger_t = array<array<tune_t, 2>, 2>;
 
 /*
  *  A position: its result, its phase, and how many indices it has in EntryBlock::indices.
@@ -287,22 +290,30 @@ static void get_parameter_indices(const EvalResult& eval_result, vector<paramete
 }
 
 #if TAPERED
-static tune_t king_danger_eval(const Entry& entry, const parameter_index_t* king_danger_indices, const parameters_t& parameters, array<tune_t, 2>& danger)
+static pair_t king_danger_eval(const Entry& entry, const parameter_index_t* king_danger_indices, const parameters_t& parameters, king_danger_t& danger)
 {
-    tune_t score = 0;
+    pair_t score{};
     const auto first_index = king_danger_index<TuneEval>();
 
     for (size_t side = 0; side < danger.size(); side++)
     {
-        danger[side] = 0;
+        danger[side] = {};
         for (uint8_t i = 0; i < entry.king_danger_count[side]; i++)
         {
             const auto packed = king_danger_indices[i];
-            danger[side] += unpack_count(packed) * parameters[first_index + unpack_index(packed)][static_cast<int32_t>(PhaseStages::Midgame)];
+            const auto count = unpack_count(packed);
+            const auto& parameter = parameters[first_index + unpack_index(packed)];
+            for (size_t phase_stage = 0; phase_stage < score.size(); phase_stage++)
+            {
+                danger[side][phase_stage] += count * parameter[phase_stage];
+            }
         }
 
-        const auto activation = king_danger_activation<TuneEval>(danger[side]);
-        score += side == 0 ? activation : -activation;
+        for (size_t phase_stage = 0; phase_stage < score.size(); phase_stage++)
+        {
+            const auto activation = king_danger_activation<TuneEval>(danger[side][phase_stage]);
+            score[phase_stage] += side == 0 ? activation : -activation;
+        }
 
         king_danger_indices += entry.king_danger_count[side];
     }
@@ -312,7 +323,7 @@ static tune_t king_danger_eval(const Entry& entry, const parameter_index_t* king
 #endif
 
 // Also returns the king danger caused by each side
-static tune_t linear_eval(const Entry& entry, const parameter_index_t* indices, const parameters_t& parameters, array<tune_t, 2>& king_danger)
+static tune_t linear_eval(const Entry& entry, const parameter_index_t* indices, const parameters_t& parameters, king_danger_t& king_danger)
 {
     const auto* black_indices = indices + entry.white_count;
     const auto* end = black_indices + entry.black_count;
@@ -330,7 +341,10 @@ static tune_t linear_eval(const Entry& entry, const parameter_index_t* indices, 
         midgame -= parameters[*index][static_cast<int32_t>(PhaseStages::Midgame)];
         endgame -= parameters[*index][static_cast<int32_t>(PhaseStages::Endgame)];
     }
-    midgame += king_danger_eval(entry, end, parameters, king_danger);
+
+    const auto king_danger_score = king_danger_eval(entry, end, parameters, king_danger);
+    midgame += king_danger_score[static_cast<int32_t>(PhaseStages::Midgame)];
+    endgame += king_danger_score[static_cast<int32_t>(PhaseStages::Endgame)];
 
     return entry.additional_score + (midgame * entry.phase + endgame * entry.endgame_scale * (24 - entry.phase)) / 24;
 #else
@@ -349,7 +363,7 @@ static tune_t linear_eval(const Entry& entry, const parameter_index_t* indices, 
 
 static tune_t linear_eval(const Entry& entry, const parameter_index_t* indices, const parameters_t& parameters)
 {
-    array<tune_t, 2> king_danger;
+    king_danger_t king_danger;
     return linear_eval(entry, indices, parameters, king_danger);
 }
 
@@ -949,7 +963,7 @@ static tune_t find_optimal_k(ThreadPool& thread_pool, const vector<EntryBlock>& 
 static void eval_and_update_gradient(parameters_t& gradient, const Entry& entry, const parameter_index_t* indices, const parameters_t& params, tune_t K) {
 
     // First pass: compute linear eval
-    array<tune_t, 2> king_danger;
+    king_danger_t king_danger;
     const tune_t score = linear_eval(entry, indices, params, king_danger);
 
     // Sigmoid + derivative
@@ -979,12 +993,16 @@ static void eval_and_update_gradient(parameters_t& gradient, const Entry& entry,
     const auto first_index = king_danger_index<TuneEval>();
     for (size_t side = 0; side < king_danger.size(); side++)
     {
-        const auto king_danger_base = (side == 0 ? mg_base : -mg_base) * king_danger_derivative<TuneEval>(king_danger[side]);
+        const auto king_danger_mg_base = (side == 0 ? mg_base : -mg_base) * king_danger_derivative<TuneEval>(king_danger[side][static_cast<int32_t>(PhaseStages::Midgame)]);
+        const auto king_danger_eg_base = (side == 0 ? eg_base : -eg_base) * king_danger_derivative<TuneEval>(king_danger[side][static_cast<int32_t>(PhaseStages::Endgame)]);
 
         for (uint8_t i = 0; i < entry.king_danger_count[side]; i++)
         {
             const auto packed = king_danger_indices[i];
-            gradient[first_index + unpack_index(packed)][static_cast<int32_t>(PhaseStages::Midgame)] += king_danger_base * unpack_count(packed);
+            const auto count = unpack_count(packed);
+            auto& parameter_gradient = gradient[first_index + unpack_index(packed)];
+            parameter_gradient[static_cast<int32_t>(PhaseStages::Midgame)] += king_danger_mg_base * count;
+            parameter_gradient[static_cast<int32_t>(PhaseStages::Endgame)] += king_danger_eg_base * count;
         }
 
         king_danger_indices += entry.king_danger_count[side];
