@@ -59,6 +59,11 @@ template <class T> tune_t king_danger_derivative(const tune_t danger)
     else return 0;
 }
 
+template <class T> void set_initial_material(parameters_t& parameters)
+{
+    if constexpr (requires { T::set_initial_material(parameters); }) T::set_initial_material(parameters);
+}
+
 struct WdlMarker
 {
     string marker;
@@ -1113,6 +1118,8 @@ void Tuner::run(const std::vector<DataSource>& sources)
             parameter = static_cast<tune_t>(0);
 #endif
         }
+
+        set_initial_material<TuneEval>(parameters);
     }
 
     cout << "Initial parameters:" << endl;

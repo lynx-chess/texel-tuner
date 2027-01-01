@@ -129,6 +129,25 @@ public:
     static tune_t king_danger_activation(tune_t danger) { return danger * (128 + std::max<tune_t>(danger, 0)) / 1024; }
     static tune_t king_danger_derivative(tune_t danger) { return (128 + (2 * std::max<tune_t>(danger, 0))) / 1024; }
 
+    // Starting point of retune_from_zero: the same value in every square and king bucket, only in the friend PSQTs. Idea from Sirius tuner
+    static void set_initial_material(parameters_t &parameters)
+    {
+        constexpr std::array<tune_t, 5> material = {100, 300, 300, 500, 900};
+
+        for (int piece = 0; piece < static_cast<int>(material.size()); ++piece)
+        {
+            const auto firstSquare = piece == 0 ? 8 : 0;
+
+            for (int bucket = 0; bucket < PSQTBucketCount; ++bucket)
+            {
+                for (int square = firstSquare; square < 64 - firstSquare; ++square)
+                {
+                    parameters[PSQTIndex(0, piece, bucket, square)] = {material[piece], material[piece]};
+                }
+            }
+        }
+    }
+
     static parameters_t get_initial_parameters()
     {
         parameters_t result{};
